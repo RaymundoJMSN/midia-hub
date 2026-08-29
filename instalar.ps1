@@ -66,10 +66,11 @@ if ($Desinstalar) {
 }
 
 function New-Verbo($chavePai, $nome, $rotulo, $preset) {
+    # pythonw + --preset: sem janela de terminal — o arquivo entra na fila do app
     $k = "$chavePai\shell\$nome"
     reg add $k /v MUIVerb /t REG_SZ /d $rotulo /f | Out-Null
     reg add "$k\command" /ve /t REG_SZ /f /d `
-        "cmd /d /c chcp 65001>nul & `"$python`" `"$midia`" --spool $preset `"%1`"" | Out-Null
+        "`"$pythonw`" `"$app`" --preset $preset `"%1`"" | Out-Null
 }
 
 function New-Submenu($raiz, $rotulo, $propriedades, [switch]$ComAbrir) {

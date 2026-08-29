@@ -19,6 +19,7 @@ import uuid
 from pathlib import Path
 
 import webview
+from webview.dom import DOMEventHandler
 
 import midia
 
@@ -38,14 +39,18 @@ MODELOS_CURADOS = {
 
 
 class Api:
-    def __init__(self, iniciais):
-        self._iniciais = list(iniciais)
+    def __init__(self, iniciais, preset=None):
         self._pendentes = []          # vindos do menu de contexto com a janela aberta
         self.fila = []                # jobs: dict simples, serializável
         self.downloads = {}           # nome -> pct | "ok" | "erro: ..."
         self.atualizado = False       # git pull aplicado nesta sessão
         self._trava = threading.Lock()
         self._cancelar = False
+        if preset:                    # menu de contexto: já entra processando
+            self._iniciais = []
+            self.adicionar(list(iniciais), preset)
+        else:
+            self._iniciais = list(iniciais)
         threading.Thread(target=self._worker, daemon=True).start()
         threading.Thread(target=self._vigiar_gui_jobs, daemon=True).start()
         threading.Thread(target=self._atualizar, daemon=True).start()
@@ -166,15 +171,21 @@ class Api:
     def _vigiar_gui_jobs(self):
         GUI_JOBS.mkdir(exist_ok=True)
         while True:
+            achou = False
             for f in GUI_JOBS.glob("*.job"):
                 try:
-                    caminho = f.read_text(encoding="utf-8").strip()
+                    linhas = f.read_text(encoding="utf-8").strip().splitlines()
                     f.unlink()
-                    if caminho:
-                        with self._trava:
-                            self._pendentes.append(caminho)
                 except OSError:
-                    pass
+                    continue
+                achou = True
+                if len(linhas) == 2:      # "preset\ncaminho": processa direto
+                    self.adicionar([linhas[1]], linhas[0])
+                elif linhas:              # só caminho: vai pra lista de escolha
+                    with self._trava:
+                        self._pendentes.append(linhas[0])
+            if achou:
+                _trazer_pra_frente()
             time.sleep(1)
 
     # ------------------------------------------------ utilidades
@@ -231,18 +242,27 @@ class Api:
             self.downloads[nome] = f"erro: {e}"
 
 
-def instancia_unica(arquivos):
+def instancia_unica(arquivos, preset=None):
     """True = esta é a instância dona da janela."""
     GUI_JOBS.mkdir(exist_ok=True)
     if not midia.pegar_lock(GUI_LOCK):
         for a in arquivos:
-            (GUI_JOBS / f"{uuid.uuid4().hex}.job").write_text(a, encoding="utf-8")
+            corpo = f"{preset}\n{a}" if preset else a
+            (GUI_JOBS / f"{uuid.uuid4().hex}.job").write_text(corpo, encoding="utf-8")
         return False
     return True
 
 
-def _por_icone():
-    """pywebview no Windows não aceita ícone — WM_SETICON direto na janela."""
+def _trazer_pra_frente():
+    u32 = ctypes.windll.user32
+    hwnd = u32.FindWindowW(None, "Mídia Hub")
+    if hwnd:
+        u32.ShowWindow(hwnd, 9)  # SW_RESTORE
+        u32.SetForegroundWindow(hwnd)  # se o Windows negar, pisca na barra
+
+
+def _apos_start(janela, api):
+    # ícone: pywebview no Windows não aceita — WM_SETICON direto na janela
     u32 = ctypes.windll.user32
     ico = str(Path(__file__).parent / "icone.ico")
     for _ in range(50):
@@ -257,10 +277,25 @@ def _por_icone():
         if h:
             u32.SendMessageW(hwnd, 0x0080, tipo, h)  # WM_SETICON
 
+    # drop com caminho real: só o evento DOM do lado Python traz pywebviewFullPath
+    def _drop(e):
+        arquivos = [f.get("pywebviewFullPath")
+                    for f in e.get("dataTransfer", {}).get("files", [])]
+        arquivos = [a for a in arquivos if a]
+        if arquivos:
+            with api._trava:
+                api._pendentes.extend(arquivos)
+    janela.dom.document.on("drop", DOMEventHandler(_drop, prevent_default=True))
+
 
 def main():
-    arquivos = [a for a in sys.argv[1:] if Path(a).exists()]
-    if not instancia_unica(arquivos):
+    argv = sys.argv[1:]
+    preset = None
+    if argv[:1] == ["--preset"] and len(argv) >= 3:
+        preset = argv[1]
+        argv = argv[2:]
+    arquivos = [a for a in argv if Path(a).exists()]
+    if not instancia_unica(arquivos, preset):
         return
     try:
         # identidade própria na barra de tarefas (senão agrupa como "Python")
@@ -268,11 +303,11 @@ def main():
     except Exception:
         pass
     try:
-        api = Api(arquivos)
-        webview.create_window(
+        api = Api(arquivos, preset)
+        janela = webview.create_window(
             "Mídia Hub", str(Path(__file__).parent / "gui.html"),
             js_api=api, width=980, height=760, background_color="#14161a")
-        webview.start(_por_icone)
+        webview.start(_apos_start, (janela, api))
     finally:
         GUI_LOCK.unlink(missing_ok=True)
 
