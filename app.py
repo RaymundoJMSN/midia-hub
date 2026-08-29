@@ -61,7 +61,7 @@ class Api:
 
         def git(*args):
             return subprocess.run(["git", "-C", aqui, *args], capture_output=True,
-                                  text=True, timeout=60, creationflags=0x08000000)
+                                  text=True, timeout=60, creationflags=midia.FLAGS_SUB)
         try:
             if git("fetch", "--quiet").returncode != 0:
                 return  # sem rede/sem git — segue a vida
@@ -198,7 +198,7 @@ class Api:
                 [midia.FERRAMENTAS["ffmpeg"], "-hide_banner", "-loglevel", "error",
                  "-i", str(caminho), "-vf", "scale='min(1000,iw)':-2",
                  "-frames:v", "1", "-q:v", "4", "-y", str(tmp)],
-                capture_output=True, timeout=30)
+                capture_output=True, timeout=30, creationflags=midia.FLAGS_SUB)
             if r.returncode != 0 or not tmp.exists():
                 return None
             return "data:image/jpeg;base64," + base64.b64encode(tmp.read_bytes()).decode()

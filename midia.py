@@ -32,6 +32,11 @@ MODELOS = str(RAIZ_BIN / "realesrgan/models")
 SPOOL_DIR = Path(tempfile.gettempdir()) / "midia-hub-jobs"
 LOCK = Path(tempfile.gettempdir()) / "midia-hub.lock"
 
+# Sem console (pythonw/GUI), cada filho de console (ffmpeg, 7z...) abriria uma
+# janela de terminal própria — CREATE_NO_WINDOW corta isso. Com console (CLI),
+# flag 0 pra saída continuar aparecendo nele.
+FLAGS_SUB = 0x08000000 if ctypes.windll.kernel32.GetConsoleWindow() == 0 else 0
+
 
 def carregar_presets():
     with open(AQUI / "presets.json", encoding="utf-8") as f:
@@ -69,7 +74,7 @@ def rodar(cmd, progresso=None, dur=0, **kw):
     expandido = [c.format(**FERRAMENTAS, modelos=MODELOS, **kw) for c in cmd]
     if progresso and dur and expandido[0] == FERRAMENTAS["ffmpeg"]:
         expandido[1:1] = ["-progress", "pipe:1", "-nostats"]
-        p = subprocess.Popen(expandido, stdout=subprocess.PIPE,
+        p = subprocess.Popen(expandido, stdout=subprocess.PIPE, creationflags=FLAGS_SUB,
                              text=True, encoding="utf-8", errors="replace")
         PROC_ATUAL = p
         for linha in p.stdout:
@@ -80,7 +85,7 @@ def rodar(cmd, progresso=None, dur=0, **kw):
                     pass
         cod = p.wait()
     else:
-        p = subprocess.Popen(expandido)
+        p = subprocess.Popen(expandido, creationflags=FLAGS_SUB)
         PROC_ATUAL = p
         cod = p.wait()
     PROC_ATUAL = None
@@ -101,7 +106,8 @@ def duracao_de(caminho):
 def ffprobe_json(caminho, *args):
     r = subprocess.run(
         [FERRAMENTAS["ffprobe"], "-v", "error", "-of", "json", *args, str(caminho)],
-        capture_output=True, text=True, encoding="utf-8", errors="replace")
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        creationflags=FLAGS_SUB)
     return json.loads(r.stdout) if r.returncode == 0 else {}
 
 
@@ -176,7 +182,8 @@ def h_normalizar(caminho, destino, preset, ajustes):
     r = subprocess.run(
         [FERRAMENTAS["ffmpeg"], "-hide_banner", "-i", str(caminho),
          "-af", f"loudnorm={alvo}:print_format=json", "-f", "null", "NUL"],
-        capture_output=True, text=True, encoding="utf-8", errors="replace")
+        capture_output=True, text=True, encoding="utf-8", errors="replace",
+        creationflags=FLAGS_SUB)
     ini = r.stderr.rfind("{")
     if r.returncode != 0 or ini == -1:
         return "medição loudnorm falhou"
@@ -200,7 +207,8 @@ def h_compactar(caminho, destino, preset, ajustes):
     if preset.get("partes"):
         cmd.append(f"-v{preset['partes']}")
     r = subprocess.run(cmd + [str(destino), str(caminho)],
-                       capture_output=True, text=True, encoding="utf-8", errors="replace")
+                       capture_output=True, text=True, encoding="utf-8", errors="replace",
+                       creationflags=FLAGS_SUB)
     return None if r.returncode == 0 else "7z falhou: " + (r.stderr or r.stdout).strip()[:200]
 
 
