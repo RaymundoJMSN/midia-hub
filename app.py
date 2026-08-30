@@ -243,22 +243,40 @@ class Api:
 
 
 def instancia_unica(arquivos, preset=None):
-    """True = esta é a instância dona da janela."""
+    """True = esta é a instância dona da janela.
+
+    Lock ocupado mas SEM janela = dono travado/zumbi: derruba e assume, senão o
+    app nunca mais abre (era o bug de "cliquei e não acontece nada").
+    """
     GUI_JOBS.mkdir(exist_ok=True)
-    if not midia.pegar_lock(GUI_LOCK):
+    if midia.pegar_lock(GUI_LOCK):
+        return True
+    if _trazer_pra_frente():
         for a in arquivos:
             corpo = f"{preset}\n{a}" if preset else a
             (GUI_JOBS / f"{uuid.uuid4().hex}.job").write_text(corpo, encoding="utf-8")
         return False
-    return True
+    try:
+        pid = int(GUI_LOCK.read_text() or 0)
+        if pid and pid != os.getpid():
+            subprocess.run(["taskkill", "/F", "/PID", str(pid)],
+                           capture_output=True, creationflags=midia.FLAGS_SUB)
+    except (OSError, ValueError):
+        pass
+    GUI_LOCK.unlink(missing_ok=True)
+    return midia.pegar_lock(GUI_LOCK)
 
 
 def _trazer_pra_frente():
+    """Mostra a janela existente. False = não existe janela nenhuma."""
     u32 = ctypes.windll.user32
     hwnd = u32.FindWindowW(None, "Mídia Hub")
-    if hwnd:
-        u32.ShowWindow(hwnd, 9)  # SW_RESTORE
-        u32.SetForegroundWindow(hwnd)  # se o Windows negar, pisca na barra
+    if not hwnd:
+        return False
+    u32.ShowWindow(hwnd, 5)   # SW_SHOW — a janela pode estar oculta, não só minimizada
+    u32.ShowWindow(hwnd, 9)   # SW_RESTORE
+    u32.SetForegroundWindow(hwnd)  # se o Windows negar, pisca na barra
+    return True
 
 
 def _apos_start(janela, api):
@@ -286,6 +304,13 @@ def _apos_start(janela, api):
             with api._trava:
                 api._pendentes.extend(arquivos)
     janela.dom.document.on("drop", DOMEventHandler(_drop, prevent_default=True))
+
+    # fechar = processo morre. Sem isto o pywebview pode deixar a janela oculta
+    # com o processo vivo segurando o lock, e o app nunca mais abre.
+    def _fechou():
+        GUI_LOCK.unlink(missing_ok=True)
+        os._exit(0)
+    janela.events.closed += _fechou
 
 
 def main():
