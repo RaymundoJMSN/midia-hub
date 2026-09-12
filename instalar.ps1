@@ -42,6 +42,38 @@ if (-not (Test-Path (Join-Path $binRaiz 'gs\bin\gswin64c.exe'))) {
     & $7zExe x $tmp "-o$(Join-Path $binRaiz 'gs')" -y | Out-Null
     Remove-Item $tmp, (Join-Path $binRaiz 'gs\$PLUGINSDIR'), (Join-Path $binRaiz 'gs\vcredist_x64.exe'), (Join-Path $binRaiz 'gs\uninstgs.exe.nsis') -Recurse -Force -ErrorAction SilentlyContinue
 }
+if (-not (Test-Path (Join-Path $binRaiz 'magick\magick.exe'))) {
+    Write-Host 'baixando ImageMagick (200+ formatos de imagem)...'
+    $tmp = Join-Path $env:TEMP 'magick.7z'
+    curl.exe -sL -o $tmp 'https://github.com/ImageMagick/ImageMagick/releases/download/7.1.2-31/ImageMagick-7.1.2-31-portable-Q16-x64.7z'
+    & $7zExe x $tmp "-o$(Join-Path $binRaiz 'magick')" -y | Out-Null
+    Remove-Item $tmp -ErrorAction SilentlyContinue
+}
+if (-not (Test-Path (Join-Path $binRaiz 'pandoc\pandoc.exe'))) {
+    Write-Host 'baixando Pandoc (markdown, html, docx...)...'
+    $tmp = Join-Path $env:TEMP 'pandoc.zip'
+    curl.exe -sL -o $tmp 'https://github.com/jgm/pandoc/releases/download/3.11/pandoc-3.11-windows-x86_64.zip'
+    & $7zExe x $tmp "-o$(Join-Path $binRaiz 'pandoc-tmp')" -y | Out-Null
+    New-Item -ItemType Directory -Force (Join-Path $binRaiz 'pandoc') | Out-Null
+    Get-ChildItem (Join-Path $binRaiz 'pandoc-tmp\*\*') | Move-Item -Destination (Join-Path $binRaiz 'pandoc') -Force
+    Remove-Item $tmp, (Join-Path $binRaiz 'pandoc-tmp') -Recurse -Force -ErrorAction SilentlyContinue
+}
+# LibreOffice e Calibre entram por "administrative install" (msiexec /a): extrai os
+# arquivos sem instalar nada no sistema nem sujar o registro
+if (-not (Test-Path (Join-Path $binRaiz 'libreoffice\program\soffice.exe'))) {
+    Write-Host 'baixando LibreOffice (Word, Excel, PowerPoint, PDF) — 356 MB, demora...'
+    $tmp = Join-Path $env:TEMP 'libre.msi'
+    curl.exe -sL -o $tmp 'https://download.documentfoundation.org/libreoffice/stable/26.2.6/win/x86_64/LibreOffice_26.2.6_Win_x86-64.msi'
+    msiexec /a $tmp TARGETDIR=(Join-Path $binRaiz 'libreoffice') /qn | Out-Null
+    Remove-Item $tmp -ErrorAction SilentlyContinue
+}
+if (-not (Test-Path (Join-Path $binRaiz 'calibre\PFiles64\Calibre2\ebook-convert.exe'))) {
+    Write-Host 'baixando Calibre (e-books: epub, mobi, azw3) — 214 MB...'
+    $tmp = Join-Path $env:TEMP 'calibre.msi'
+    curl.exe -sL -o $tmp 'https://github.com/kovidgoyal/calibre/releases/download/v9.14.0/calibre-64bit-9.14.0.msi'
+    msiexec /a $tmp TARGETDIR=(Join-Path $binRaiz 'calibre') /qn | Out-Null
+    Remove-Item $tmp -ErrorAction SilentlyContinue
+}
 if (-not (Test-Path (Join-Path $binRaiz 'realesrgan\realesrgan-ncnn-vulkan.exe'))) {
     Write-Host 'baixando Real-ESRGAN...'
     $tmp = Join-Path $env:TEMP 'realesrgan.zip'
@@ -91,11 +123,39 @@ function New-Submenu($raiz, $rotulo, $propriedades, [switch]$ComAbrir) {
     }
 }
 
+# "Mídia ▸ Comprimir/Converter/Aprimorar ▸ preset" — um submenu por modo, senão
+# viram 27 itens soltos numa lista só
+$MODOS = [ordered]@{ comprimir = 'Comprimir'; converter = 'Converter'; aprimorar = 'Aprimorar' }
+
+function New-MenuMidia($raiz, $propriedades) {
+    reg add $raiz /v MUIVerb /t REG_SZ /d 'Mídia' /f | Out-Null
+    reg add $raiz /v SubCommands /t REG_SZ /d '' /f | Out-Null
+    reg add $raiz /v Icon /t REG_SZ /d $icone /f | Out-Null
+    $k = "$raiz\shell\00-abrir"
+    reg add $k /v MUIVerb /t REG_SZ /d 'Abrir no Mídia Hub…' /f | Out-Null
+    reg add $k /v CommandFlags /t REG_DWORD /d 0x20 /f | Out-Null  # separador depois
+    reg add "$k\command" /ve /t REG_SZ /f /d "`"$pythonw`" `"$app`" `"%1`"" | Out-Null
+    $i = 1
+    foreach ($modo in $MODOS.Keys) {
+        $doModo = $propriedades | Where-Object { $_.Value.modo -eq $modo }
+        if (-not $doModo) { continue }
+        $sub = "$raiz\shell\$('{0:d2}' -f $i)-$modo"
+        reg add $sub /v MUIVerb /t REG_SZ /d $MODOS[$modo] /f | Out-Null
+        reg add $sub /v SubCommands /t REG_SZ /d '' /f | Out-Null
+        $j = 1
+        foreach ($p in $doModo) {
+            New-Verbo $sub ('{0:d2}-{1}' -f $j, $p.Name) $p.Value.rotulo $p.Name
+            $j++
+        }
+        $i++
+    }
+}
+
 # menu "Mídia" por extensão, só com os presets que aceitam aquela extensão
 foreach ($ext in $todasExts) {
     $doExt = $presets.PSObject.Properties | Where-Object { $_.Value.exts -contains $ext }
     if ($doExt) {
-        New-Submenu "$classes\SystemFileAssociations\$ext\shell\MidiaHub" 'Mídia' $doExt -ComAbrir
+        New-MenuMidia "$classes\SystemFileAssociations\$ext\shell\MidiaHub" $doExt
     }
 }
 

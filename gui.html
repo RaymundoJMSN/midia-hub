@@ -81,6 +81,14 @@
     font: 600 11px var(--mono); letter-spacing: .14em; text-transform: uppercase;
     color: var(--acc); border: 1px solid var(--acc-dim); border-radius: 4px; padding: 2px 8px;
   }
+  .abas { display: flex; gap: 2px; background: var(--bg); border: 1px solid var(--line);
+    border-radius: 7px; padding: 2px; }
+  .abas button {
+    border: 0; background: none; padding: 4px 11px; border-radius: 5px;
+    font: 500 12px "Segoe UI", sans-serif; color: var(--dim);
+  }
+  .abas button:hover { color: var(--tx); }
+  .abas button.on { background: var(--acc); color: #1a1408; font-weight: 600; }
   select, input[type=range] { accent-color: var(--acc); }
   select, input[type=number] {
     background: var(--bg); color: var(--tx); border: 1px solid var(--line);
@@ -240,12 +248,15 @@ let PRESETS = {}, MODELOS = { instalados: [], curados: {}, downloads: {} };
 let staging = [];           // {caminho, nome, ext, tipo}
 let escolhas = {};          // tipo -> {preset, qualidade, modelo}
 
-const TIPOS = [["imagem","Imagens"],["video","Vídeos"],["audio","Áudio"],["pdf","PDF"],["outro","Outros"]];
+const TIPOS = [["imagem","Imagens"],["video","Vídeos"],["audio","Áudio"],["pdf","PDF"],
+  ["documento","Documentos"],["planilha","Planilhas"],["apresentacao","Apresentações"],
+  ["ebook","E-books"],["compactado","Compactados"],["outro","Outros"]];
+const MODOS = [["comprimir","Comprimir"],["converter","Converter"],["aprimorar","Aprimorar"]];
 
 function tipoDe(ext) {
-  for (const [nome, p] of Object.entries(PRESETS)) {
+  for (const [, p] of Object.entries(PRESETS)) {
     if (p.categoria !== "compactar" && p.categoria !== "ia" && p.exts.includes(ext))
-      return p.categoria === "imagem" ? "imagem" : p.categoria;
+      return p.categoria;
   }
   return "outro";
 }
@@ -268,9 +279,10 @@ function addArquivos(caminhos) {
   desenharGrupos();
 }
 
-function presetsPara(tipo, exts) {
+function presetsPara(exts, modo) {
   return Object.entries(PRESETS).filter(([, p]) =>
-    p.exts.includes("*") || exts.some(e => p.exts.includes(e)));
+    (p.modo || "comprimir") === modo
+    && (p.exts.includes("*") || exts.some(e => p.exts.includes(e))));
 }
 
 function alvoAjuste(preset) {
@@ -296,15 +308,26 @@ function desenharGrupos() {
     const itens = staging.filter(s => s.tipo === tipo);
     if (!itens.length) continue;
     const exts = [...new Set(itens.map(i => i.ext))];
-    const opcoes = presetsPara(tipo, exts);
-    if (!escolhas[tipo]) escolhas[tipo] = { preset: opcoes[0][0], qualidade: null, modelo: null };
+    // só mostra a aba do modo que tem preset para estes arquivos
+    const modosOk = MODOS.filter(([m]) => presetsPara(exts, m).length);
+    if (!modosOk.length) continue;
+    if (!escolhas[tipo]) escolhas[tipo] = { modo: modosOk[0][0] };
     const e = escolhas[tipo];
+    if (!modosOk.some(([m]) => m === e.modo)) e.modo = modosOk[0][0];
+    const opcoes = presetsPara(exts, e.modo);
+    if (!opcoes.some(([n]) => n === e.preset)) {
+      e.preset = opcoes[0][0];
+      e.qualidade = null;
+    }
     const aj = alvoAjuste(e.preset);
     const g = document.createElement("div");
     g.className = "grupo";
     g.innerHTML = `
       <div class="grupo-cab">
         <span class="tipo">${rotulo} · ${itens.length}</span>
+        <div class="abas">${modosOk.map(([m, r]) =>
+          `<button class="bt-modo ${m===e.modo?"on":""}" data-tipo="${tipo}"
+                   data-modo="${m}">${r}</button>`).join("")}</div>
         <select data-tipo="${tipo}" class="sel-preset">
           ${opcoes.map(([n, p]) => `<option value="${n}" ${n===e.preset?"selected":""}>${p.rotulo}</option>`).join("")}
         </select>
@@ -350,7 +373,13 @@ $("#grupos").addEventListener("input", ev => {
   }
 });
 $("#grupos").addEventListener("click", ev => {
-  if (ev.target.classList.contains("tira")) {
+  if (ev.target.classList.contains("bt-modo")) {
+    const e = escolhas[ev.target.dataset.tipo];
+    e.modo = ev.target.dataset.modo;
+    e.preset = null;          // cada modo tem os seus presets
+    e.qualidade = null;
+    desenharGrupos();
+  } else if (ev.target.classList.contains("tira")) {
     const cam = decodeURIComponent(ev.target.dataset.cam);
     staging = staging.filter(s => s.caminho !== cam);
     desenharGrupos();

@@ -27,8 +27,15 @@ FERRAMENTAS = {
     "7z": r"C:\Program Files\7-Zip\7z.exe",
     "gs": str(RAIZ_BIN / "gs/bin/gswin64c.exe"),
     "realesrgan": str(RAIZ_BIN / "realesrgan/realesrgan-ncnn-vulkan.exe"),
+    "magick": str(RAIZ_BIN / "magick/magick.exe"),
+    "pandoc": str(RAIZ_BIN / "pandoc/pandoc.exe"),
+    "soffice": str(RAIZ_BIN / "libreoffice/program/soffice.exe"),
+    "ebook": str(RAIZ_BIN / "calibre/PFiles64/Calibre2/ebook-convert.exe"),
 }
+NOMES_AMIGAVEIS = {"magick": "ImageMagick", "soffice": "LibreOffice",
+                   "pandoc": "Pandoc", "ebook": "Calibre", "gs": "Ghostscript"}
 MODELOS = str(RAIZ_BIN / "realesrgan/models")
+TMP = RAIZ_BIN.parent / "tmp"  # temporários no X: — o C: vive lotado
 SPOOL_DIR = Path(tempfile.gettempdir()) / "midia-hub-jobs"
 LOCK = Path(tempfile.gettempdir()) / "midia-hub.lock"
 
@@ -52,7 +59,7 @@ def fmt_tamanho(n):
 
 def saida_para(caminho, preset_nome, preset):
     """Caminho de saída único: <nome>_<preset><ext>, com (2), (3)... se existir."""
-    ext = preset.get("saida_ext") or caminho.suffix
+    ext = "" if preset.get("saida_pasta") else (preset.get("saida_ext") or caminho.suffix)
     stem = caminho.name if caminho.is_dir() else caminho.stem
     destino = caminho.parent / f"{stem}_{preset_nome}{ext}"
     n = 2
@@ -256,13 +263,210 @@ def h_video_upscale(caminho, destino, preset, ajustes):
     return None
 
 
+def h_filtro_audio(caminho, destino, preset, ajustes):
+    """Aplica um filtro de áudio mantendo a família do codec original.
+
+    Sem o codec explícito o ffmpeg sai em float depois do filtro e um WAV
+    quadruplica de tamanho.
+    """
+    codec = CODEC_POR_EXT.get(caminho.suffix.lower(), ["-c:a", "aac", "-b:a", "192k"])
+    # loudnorm reamostra pra 192 kHz por dentro e o arquivo quadruplica: volta à taxa
+    info = ffprobe_json(caminho, "-select_streams", "a:0", "-show_entries",
+                        "stream=sample_rate")
+    streams = info.get("streams") or [{}]
+    taxa = streams[0].get("sample_rate")
+    if taxa:
+        codec = codec + ["-ar", str(taxa)]
+    if rodar(["{ffmpeg}", "-hide_banner", "-loglevel", "warning", "-i", "{in}",
+              "-af", preset["filtro"], *codec, "-y", "{out}"],
+             **{"in": str(caminho), "out": str(destino)}) != 0:
+        return "não consegui aplicar o efeito"
+    return None
+
+
+def h_conv_imagem(caminho, destino, preset, ajustes):
+    """ImageMagick (200+ formatos, inclusive psd/heic/raw); ffmpeg de reserva."""
+    cmd = ["{magick}", "{in}"]
+    if destino.suffix.lower() == ".ico":  # ícone bom = vários tamanhos dentro
+        cmd += ["-define", "icon:auto-resize=256,128,64,48,32,16"]
+    if ajustes.get("qualidade"):
+        cmd += ["-quality", str(ajustes["qualidade"])]
+    alvo = {"in": str(caminho), "out": str(destino)}
+    if rodar(cmd + ["{out}"], **alvo) == 0 and destino.exists():
+        return None
+    destino.unlink(missing_ok=True)
+    if rodar(["{ffmpeg}", "-hide_banner", "-loglevel", "warning", "-i", "{in}",
+              "-y", "{out}"], **alvo) == 0 and destino.exists():
+        return None
+    return "nenhuma das ferramentas deu conta deste formato de imagem"
+
+
+# codec por recipiente: nem todo container aceita qualquer codec
+CODECS_CONTAINER = {
+    ".mp4": ["-c:v", "libx264", "-crf", "22", "-preset", "medium", "-pix_fmt",
+             "yuv420p", "-c:a", "aac", "-b:a", "160k"],
+    ".mkv": ["-c:v", "libx264", "-crf", "22", "-preset", "medium", "-pix_fmt",
+             "yuv420p", "-c:a", "aac", "-b:a", "160k"],
+    ".mov": ["-c:v", "libx264", "-crf", "22", "-preset", "medium", "-pix_fmt",
+             "yuv420p", "-c:a", "aac", "-b:a", "160k"],
+    ".webm": ["-c:v", "libvpx-vp9", "-crf", "32", "-b:v", "0", "-row-mt", "1",
+              "-c:a", "libopus", "-b:a", "128k"],
+    ".avi": ["-c:v", "mpeg4", "-vtag", "xvid", "-qscale:v", "4",
+             "-c:a", "libmp3lame", "-q:a", "3"],
+}
+
+
+def h_conv_video(caminho, destino, preset, ajustes):
+    """Troca o recipiente sem reencodar quando dá; senão converte de verdade."""
+    alvo = {"in": str(caminho), "out": str(destino)}
+    ext = destino.suffix.lower()
+    if ext in (".mp4", ".mkv", ".mov") and not ajustes.get("qualidade"):
+        if (rodar(["{ffmpeg}", "-hide_banner", "-loglevel", "error", "-i", "{in}",
+                   "-c", "copy", "-y", "{out}"], **alvo) == 0
+                and destino.exists() and destino.stat().st_size > 1024):
+            return None
+        destino.unlink(missing_ok=True)
+    cod = list(CODECS_CONTAINER.get(ext, CODECS_CONTAINER[".mp4"]))
+    if ajustes.get("qualidade") and "-crf" in cod:
+        cod[cod.index("-crf") + 1] = str(ajustes["qualidade"])
+    if rodar(["{ffmpeg}", "-hide_banner", "-loglevel", "warning", "-stats", "-i", "{in}"]
+             + cod + ["-y", "{out}"], **alvo) != 0:
+        return "conversão de vídeo falhou"
+    return None
+
+
+def h_libreoffice(caminho, destino, preset, ajustes):
+    """LibreOffice só escreve na pasta que mandamos — convertemos e movemos."""
+    # perfil fixo: com perfil novo a cada arquivo o LibreOffice refaz o setup
+    # inicial e cada conversão custa ~16s em vez de ~4s. A fila é sequencial.
+    TMP.mkdir(parents=True, exist_ok=True)
+    perfil = (TMP / "lo-perfil").as_uri()
+    with tempfile.TemporaryDirectory(dir=str(TMP)) as td:
+        cmd = ["{soffice}", "--headless", "--norestore", "--nolockcheck", "--nodefault",
+               f"-env:UserInstallation={perfil}"]
+        if preset.get("infiltro"):  # PDF só entra no Writer com filtro explícito
+            cmd.append("--infilter=" + preset["infiltro"])
+        cod = rodar(cmd + ["--convert-to", destino.suffix[1:], "--outdir", td, "{in}"],
+                    **{"in": str(caminho)})
+        gerados = [p for p in Path(td).iterdir() if p.is_file()] if cod == 0 else []
+        if not gerados:
+            return "LibreOffice não converteu este arquivo"
+        shutil.move(str(gerados[0]), str(destino))
+    return None
+
+
+def h_pdf_imagens(caminho, destino, preset, ajustes):
+    """Uma imagem por página, numa pasta."""
+    destino.mkdir(parents=True, exist_ok=True)
+    cod = rodar(["{gs}", "-sDEVICE=jpeg", "-r150", "-dJPEGQ=92", "-dNOPAUSE", "-dBATCH",
+                 "-dQUIET", "-sOutputFile=" + str(destino / "pagina-%03d.jpg"), "{in}"],
+                **{"in": str(caminho)})
+    if cod != 0 or not any(destino.iterdir()):
+        shutil.rmtree(destino, ignore_errors=True)
+        return "não consegui gerar as páginas"
+    return None
+
+
+def h_video_frames(caminho, destino, preset, ajustes):
+    """Um PNG por quadro — só para trechos curtos, senão enche o disco."""
+    dur = duracao_de(caminho)
+    if dur > 120:
+        return f"vídeo de {dur / 60:.0f} min geraria milhares de imagens — corte um trecho antes"
+    destino.mkdir(parents=True, exist_ok=True)
+    if rodar(["{ffmpeg}", "-hide_banner", "-loglevel", "warning", "-stats", "-i", "{in}",
+              "-y", "{out}"],
+             **{"in": str(caminho), "out": str(destino / "quadro-%06d.png")}) != 0:
+        shutil.rmtree(destino, ignore_errors=True)
+        return "não consegui extrair os quadros"
+    return None
+
+
+def _sete_zip(*args):
+    return subprocess.run([FERRAMENTAS["7z"], *args], capture_output=True, text=True,
+                          encoding="utf-8", errors="replace", creationflags=FLAGS_SUB)
+
+
+def h_extrair(caminho, destino, preset, ajustes):
+    """zip/rar/7z/tar/iso/cab... → pasta."""
+    destino.mkdir(parents=True, exist_ok=True)
+    r = _sete_zip("x", str(caminho), "-o" + str(destino), "-y")
+    if r.returncode != 0:
+        shutil.rmtree(destino, ignore_errors=True)
+        return "não consegui extrair: " + (r.stdout or r.stderr).strip()[-160:]
+    return None
+
+
+def h_reempacotar(caminho, destino, preset, ajustes):
+    """Troca o formato do arquivo compactado (rar→7z, zip→7z...)."""
+    TMP.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(TMP)) as td:
+        r = _sete_zip("x", str(caminho), "-o" + td, "-y")
+        if r.returncode != 0:
+            return "não consegui abrir: " + (r.stdout or r.stderr).strip()[-160:]
+        formato = "-tzip" if destino.suffix == ".zip" else "-t7z"
+        nivel = "-mx9" if destino.suffix == ".7z" else "-mx5"
+        r = _sete_zip("a", formato, nivel, str(destino), os.path.join(td, "*"))
+        if r.returncode != 0:
+            return "não consegui recompactar: " + (r.stdout or r.stderr).strip()[-160:]
+    return None
+
+
+def h_estabilizar(caminho, destino, preset, ajustes):
+    """vidstab 2 passos: analisa o tremor, depois corrige."""
+    TMP.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(TMP)) as td:
+        trf = os.path.join(td, "tremor.trf")
+        # dentro de filtro do ffmpeg o ":" do drive precisa de escape
+        trf_ff = trf.replace("\\", "/").replace(":", "\\:")
+        base = ["{ffmpeg}", "-hide_banner", "-loglevel", "warning", "-stats", "-i", "{in}"]
+        if rodar(base + ["-vf", f"vidstabdetect=shakiness=8:accuracy=15:result={trf_ff}",
+                         "-f", "null", "-y", "NUL"], **{"in": str(caminho)}) != 0:
+            return "análise do tremor falhou"
+        if rodar(base + ["-vf", f"vidstabtransform=input={trf_ff}:smoothing=30,"
+                                "unsharp=5:5:0.8:3:3:0.4",
+                         "-c:v", "libx264", "-crf", "20", "-preset", "medium",
+                         "-pix_fmt", "yuv420p", "-c:a", "copy", "-y", "{out}"],
+                 **{"in": str(caminho), "out": str(destino)}) != 0:
+            return "estabilização falhou"
+    return None
+
+
 HANDLERS = {
     "restaurar": h_restaurar,
     "video_alvo": h_video_alvo,
     "video_upscale": h_video_upscale,
     "normalizar": h_normalizar,
     "compactar": h_compactar,
+    "filtro_audio": h_filtro_audio,
+    "conv_imagem": h_conv_imagem,
+    "conv_video": h_conv_video,
+    "libreoffice": h_libreoffice,
+    "pdf_imagens": h_pdf_imagens,
+    "video_frames": h_video_frames,
+    "extrair": h_extrair,
+    "reempacotar": h_reempacotar,
+    "estabilizar": h_estabilizar,
 }
+
+# ferramenta que cada handler exige (o cmd declara sozinho pelos {placeholders})
+FERRAMENTA_DO_HANDLER = {
+    "conv_imagem": "magick", "libreoffice": "soffice", "pdf_imagens": "gs",
+    "extrair": "7z", "reempacotar": "7z", "compactar": "7z",
+    "restaurar": "realesrgan", "video_upscale": "realesrgan",
+}
+
+
+def ferramenta_faltando(preset):
+    """Nome amigável da ferramenta ausente, ou None — erro claro antes de rodar."""
+    alvos = [c[1:-1] for c in preset.get("cmd", [])
+             if c.startswith("{") and c.endswith("}") and c[1:-1] in FERRAMENTAS]
+    if preset.get("handler") in FERRAMENTA_DO_HANDLER:
+        alvos.append(FERRAMENTA_DO_HANDLER[preset["handler"]])
+    for a in alvos:
+        caminho = FERRAMENTAS.get(a, "")
+        if caminho and not (Path(caminho).exists() or shutil.which(caminho)):
+            return NOMES_AMIGAVEIS.get(a, a)
+    return None
 
 
 # ---------------------------------------------------------------- núcleo
@@ -290,6 +494,9 @@ def processar(preset_nome, preset, caminho, ajustes=None, progresso=None):
         return None, f"extensão {caminho.suffix} não é aceita por este preset", 0, 0
 
     antes = tamanho_de(caminho)
+    falta = ferramenta_faltando(preset)
+    if falta:
+        return None, f"{falta} não está instalado — rode instalar.ps1", antes, 0
     destino = saida_para(caminho, preset_nome, preset)
     if "handler" in preset:
         erro = HANDLERS[preset["handler"]](caminho, destino, preset, ajustes or {})
@@ -317,7 +524,7 @@ def processar(preset_nome, preset, caminho, ajustes=None, progresso=None):
     if erro:
         destino.unlink(missing_ok=True)
         return None, erro, antes, 0
-    return destino, None, antes, destino.stat().st_size
+    return destino, None, antes, tamanho_de(destino)  # pasta soma o conteúdo
 
 
 def executar_fila(fila):
@@ -444,12 +651,16 @@ def check():
 
 
 def listar():
-    cat_atual = None
-    for nome, p in carregar_presets().items():
-        if p["categoria"] != cat_atual:
-            cat_atual = p["categoria"]
-            print(f"\n[{cat_atual}]")
-        print(f"  {nome:<18} {p['rotulo']}")
+    presets = carregar_presets()
+    for modo in ("comprimir", "converter", "aprimorar"):
+        doModo = [(n, p) for n, p in presets.items() if p.get("modo", "comprimir") == modo]
+        print(f"\n=== {modo.upper()} ({len(doModo)}) ===")
+        cat_atual = None
+        for nome, p in doModo:
+            if p["categoria"] != cat_atual:
+                cat_atual = p["categoria"]
+                print(f"  [{cat_atual}]")
+            print(f"    {nome:<22} {p['rotulo']}")
     return 0
 
 

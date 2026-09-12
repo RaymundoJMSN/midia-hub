@@ -6,17 +6,38 @@ Substitui os .bat espalhados (comprimir imagem, Real-ESRGAN, comprimir vídeo).
 
 ## O que faz
 
-31 presets com **nome de gente** — o resultado está no nome, não o parâmetro
-("Comprimir muito (bem menor, perde um pouco)" em vez de "crf30"):
+**97 presets em 3 modos**, aceitando **154 extensões**. Nomes de gente — o resultado
+está no nome, não o parâmetro ("Comprimir muito (bem menor, perde um pouco)", não "crf30"):
 
-| Categoria | Presets |
+### 🗜 Comprimir
+| Tipo | Presets |
 |---|---|
-| Imagem | Comprimir pouco/recomendado/muito, sem perda nenhuma, menor possível (AVIF), diminuir p/ tela 1920 / zap 1280, converter p/ JPG, GIF→vídeo |
-| IA (GPU) | Aumentar 4x (foto e anime), melhorar sem aumentar, aumentar vídeo 2x |
-| Vídeo | Comprimir pouco/recomendado/muito, rápido pela placa de vídeo, guardar no mínimo, caber em 25 MB (Discord) / 15 MB (WhatsApp), tirar o som |
-| Áudio | Comprimir (Opus), converter p/ MP3, tirar o som do vídeo, nivelar volume |
-| PDF | Comprimir p/ leitura / só tela / qualidade de impressão |
-| Compactar | 7z máximo, ZIP compatível, 7z em partes de 1 GB |
+| Imagem | pouco / recomendado / muito, sem perda nenhuma, menor possível (AVIF), diminuir p/ tela 1920 ou zap 1280 |
+| Vídeo | pouco / recomendado / muito, rápido pela placa de vídeo, guardar no mínimo (AV1), caber em 25 MB (Discord) / 15 MB (WhatsApp) |
+| Áudio | Opus (menor) ou MP3 (compatível) |
+| PDF | leitura / só tela / qualidade de impressão |
+| Qualquer coisa | 7z máximo, ZIP compatível, 7z em partes de 1 GB |
+
+### 🔄 Converter
+| Tipo | Vira |
+|---|---|
+| Imagem | JPG, PNG, WEBP, AVIF, GIF, BMP, TIFF, **ICO**, PDF — entrando até de PSD, HEIC, RAW de câmera, SVG, JXL |
+| Vídeo | MP4, MKV, WEBM, MOV, AVI, **GIF animado**, só o som (6 formatos), sem som, quadro a quadro |
+| Áudio | MP3, WAV, FLAC, OGG, OPUS, M4A |
+| Documento | PDF, DOCX, ODT, RTF, TXT, HTML, EPUB, Markdown |
+| Planilha | XLSX, ODS, CSV, PDF, HTML |
+| Apresentação | PPTX, ODP, PDF |
+| E-book | EPUB, MOBI, AZW3, PDF, TXT, DOCX |
+| PDF | DOCX editável, TXT, EPUB, imagem de cada página |
+| Compactado | extrair aqui (zip, **rar**, 7z, tar, iso, cab…), reempacotar em 7z ou ZIP |
+
+### ✨ Aprimorar
+| Tipo | Presets |
+|---|---|
+| IA (GPU) | aumentar 2x / 4x / 4x anime, melhorar sem aumentar, aumentar vídeo 2x |
+| Imagem | corrigir luz e contraste, mais nitidez, tirar granulado, endireitar digitalizado, girar certo |
+| Áudio | nivelar volume, tirar chiado, deixar a voz clara |
+| Vídeo | estabilizar tremor, corrigir luz e contraste |
 
 Na janela, o ajuste fino é um slider único **"arquivo menor ⟵⟶ mais qualidade"**
 (a direção é sempre essa, independente do formato por trás). Tudo em
@@ -24,8 +45,8 @@ Na janela, o ajuste fino é um slider único **"arquivo menor ⟵⟶ mais qualid
 
 ## Usar
 
-- **Botão direito** num arquivo → `Mídia ▸ preset` (Win11: em "Mostrar mais opções").
-  Vários arquivos selecionados viram uma fila numa janela só.
+- **Botão direito** num arquivo → `Mídia ▸ Comprimir/Converter/Aprimorar ▸ preset`
+  (Win11: em "Mostrar mais opções"). Vários arquivos viram uma fila numa janela só.
 - **Janela** (Menu Iniciar → "Mídia Hub", ou `Mídia ▸ Abrir no Mídia Hub…`): arrastar
   arquivos, escolher preset, **slider de qualidade**, **MB alvo livre**, **modelo de IA**
   (com download de modelos extras), fila com %, comparação antes/depois, abrir pasta.
@@ -42,8 +63,11 @@ O resto o instalador resolve:
 git clone https://github.com/RaymundoJMSN/midia-hub && cd midia-hub && pwsh -File instalar.ps1
 ```
 
-O `instalar.ps1` é idempotente: instala pywebview via pip, baixa Ghostscript portátil e
-Real-ESRGAN pro `X:\midia-hub\bin\` se faltarem, registra o menu de contexto (HKCU, sem
+O `instalar.ps1` é idempotente: instala pywebview via pip, baixa pro `X:\midia-hub\bin\`
+o que faltar — **Ghostscript** (PDF), **Real-ESRGAN** (IA), **ImageMagick** (200+ formatos
+de imagem), **Pandoc** (markdown/html/docx), **LibreOffice** (Word/Excel/PowerPoint) e
+**Calibre** (e-books) — tudo portátil, sem instalar nada no sistema (os dois MSI entram por
+`msiexec /a`, que só extrai). Registra o menu de contexto (HKCU, sem
 UAC) e cria o atalho no Menu Iniciar. `-Desinstalar` remove menu e atalho.
 
 ## Atualização automática
