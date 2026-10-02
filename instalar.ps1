@@ -91,6 +91,12 @@ if ($LASTEXITCODE -ne 0) {
     Write-Host 'instalando onnxruntime/numpy/pillow (remover fundo)...'
     pip install --user onnxruntime numpy pillow | Out-Null
 }
+if (-not (Test-Path (Join-Path $binRaiz 'ort-dml\onnxruntime'))) {
+    # GPU via DirectML, em pasta própria: onnxruntime-directml ocupa o MESMO namespace do
+    # onnxruntime e o último instalado vence em silêncio (faster-whisper/magika usam o normal)
+    Write-Host 'instalando onnxruntime-directml (GPU p/ remover fundo)...'
+    pip install --no-deps --target (Join-Path $binRaiz 'ort-dml') onnxruntime-directml | Out-Null
+}
 
 # ---------- menu de contexto ----------
 $presets = Get-Content (Join-Path $aqui 'presets.json') -Raw -Encoding UTF8 | ConvertFrom-Json

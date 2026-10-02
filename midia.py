@@ -37,6 +37,7 @@ NOMES_AMIGAVEIS = {"magick": "ImageMagick", "soffice": "LibreOffice",
                    "pandoc": "Pandoc", "ebook": "Calibre", "gs": "Ghostscript",
                    "birefnet": "modelo BiRefNet (remover fundo)"}
 MODELOS = str(RAIZ_BIN / "realesrgan/models")
+ORT_DML = RAIZ_BIN / "ort-dml"  # onnxruntime-directml isolado (pip --target), não clobra o do sistema
 TMP = RAIZ_BIN.parent / "tmp"  # temporários no X: — o C: vive lotado
 SPOOL_DIR = Path(tempfile.gettempdir()) / "midia-hub-jobs"
 LOCK = Path(tempfile.gettempdir()) / "midia-hub.lock"
@@ -144,6 +145,9 @@ def h_restaurar(caminho, destino, preset, ajustes):
     return None
 
 
+_BIREFNET = None
+
+
 def h_remover_fundo(caminho, destino, preset, ajustes):
     """Recorta o fundo com BiRefNet (o mesmo modelo 'birefnet-general' do rembg).
 
@@ -153,18 +157,27 @@ def h_remover_fundo(caminho, destino, preset, ajustes):
     """
     try:
         import numpy as np
-        import onnxruntime as ort
         from PIL import Image
+        if ORT_DML.exists() and str(ORT_DML) not in sys.path:
+            sys.path.insert(0, str(ORT_DML))
+        import onnxruntime as ort
     except ImportError as e:
-        return f"falta o pacote {e.name} — pip install --user {e.name}"
+        return f"falta o pacote {e.name} — rode instalar.ps1"
     img = Image.open(caminho)
     img.load()
     rgb = img.convert("RGB")
     x = np.asarray(rgb.resize((1024, 1024), Image.LANCZOS), dtype=np.float32) / 255
     x = (x - (0.485, 0.456, 0.406)) / (0.229, 0.224, 0.225)
     x = x.transpose(2, 0, 1)[None].astype(np.float32)
-    # ponytail: sessão nova por imagem (~2 s de carga); cachear se virar lote grande
-    sess = ort.InferenceSession(FERRAMENTAS["birefnet"], providers=ort.get_available_providers())
+    # sessão cacheada no processo: carga 7 s + 1ª inferência 10 s (compila shaders),
+    # as seguintes ~4 s na GPU (DirectML) contra 13 s na CPU
+    global _BIREFNET
+    if _BIREFNET is None:
+        _BIREFNET = ort.InferenceSession(FERRAMENTAS["birefnet"],
+                                         providers=["DmlExecutionProvider", "CPUExecutionProvider"]
+                                         if "DmlExecutionProvider" in ort.get_available_providers()
+                                         else ["CPUExecutionProvider"])
+    sess = _BIREFNET
     pred = sess.run(None, {sess.get_inputs()[0].name: x})[0][0, 0]
     pred = 1 / (1 + np.exp(-pred))
     pred = (pred - pred.min()) / max(pred.max() - pred.min(), 1e-6)

@@ -6,6 +6,7 @@ arquivo em GUI_JOBS e sai; a janela aberta pega sozinha.
 """
 import base64
 import ctypes
+import io
 import json
 import os
 import subprocess
@@ -190,10 +191,40 @@ class Api:
 
     # ------------------------------------------------ utilidades
 
+    @staticmethod
+    def _preview_imagem(caminho):
+        """Imagem pelo Pillow (mais rápido que subir o ffmpeg); transparência vira xadrez.
+
+        Devolve None se o Pillow não abrir (vídeo, formato exótico) — aí vai pro ffmpeg.
+        """
+        try:
+            from PIL import Image
+            im = Image.open(caminho)
+            im.thumbnail((1000, 1000))
+        except Exception:
+            return None
+        if "A" in im.getbands() or im.mode == "P" and "transparency" in im.info:
+            im = im.convert("RGBA")
+            w, h = im.size
+            xadrez = Image.new("RGB", (w, h), (170, 170, 170))
+            claro = Image.new("RGB", (16, 16), (220, 220, 220))
+            for y in range(0, h, 16):
+                for x in range(0, w, 16):
+                    if (x // 16 + y // 16) % 2 == 0:
+                        xadrez.paste(claro, (x, y))
+            xadrez.paste(im, mask=im.getchannel("A"))
+            im = xadrez
+        buf = io.BytesIO()
+        im.convert("RGB").save(buf, "JPEG", quality=85)
+        return "data:image/jpeg;base64," + base64.b64encode(buf.getvalue()).decode()
+
     def preview(self, caminho):
         """Miniatura base64 (máx 1000px) de imagem ou 1º frame de vídeo."""
         tmp = Path(tempfile.gettempdir()) / f"midia-hub-prev-{uuid.uuid4().hex[:8]}.jpg"
         try:
+            prev = self._preview_imagem(caminho)
+            if prev:
+                return prev
             r = subprocess.run(
                 [midia.FERRAMENTAS["ffmpeg"], "-hide_banner", "-loglevel", "error",
                  "-i", str(caminho), "-vf", "scale='min(1000,iw)':-2",

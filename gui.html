@@ -455,19 +455,26 @@ $("#fila").addEventListener("click", async ev => {
   if (b.dataset.acao === "pasta") pywebview.api.abrir_pasta(decodeURIComponent(b.dataset.cam));
   if (b.dataset.acao === "cancelar") pywebview.api.cancelar_job(b.dataset.id);
   if (b.dataset.acao === "comparar") abrirComparar(
-    decodeURIComponent(b.dataset.a), decodeURIComponent(b.dataset.d));
+    decodeURIComponent(b.dataset.a), decodeURIComponent(b.dataset.d), b);
 });
 $("#bt-limpar").addEventListener("click", () => pywebview.api.limpar_prontos());
 
 /* ---------------- comparar ---------------- */
-async function abrirComparar(antes, depois) {
-  dlgComparar.showModal();
-  $("#comp-antes").src = $("#comp-depois-img").src = "";
-  const [a, d] = await Promise.all([pywebview.api.preview(antes), pywebview.api.preview(depois)]);
-  if (a) $("#comp-antes").src = a;
-  if (d) $("#comp-depois-img").src = d;
-  $("#comp-range").value = 50;
-  cortar(50);
+let comparando = false;
+async function abrirComparar(antes, depois, botao) {
+  if (comparando || dlgComparar.open) return;
+  comparando = true;
+  const rotulo = botao.textContent; botao.textContent = "carregando…"; botao.disabled = true;
+  try {
+    const [a, d] = await Promise.all([pywebview.api.preview(antes), pywebview.api.preview(depois)]);
+    $("#comp-antes").src = a || "";
+    $("#comp-depois-img").src = d || "";
+    $("#comp-range").value = 50;
+    cortar(50);
+    dlgComparar.showModal();
+  } finally {
+    comparando = false; botao.textContent = rotulo; botao.disabled = false;
+  }
 }
 function cortar(v) {
   $("#comp-depois").style.clipPath = `inset(0 0 0 ${v}%)`;
