@@ -2905,6 +2905,24 @@
     "saida_ext": ".png",
     "handler": "restaurar"
   },
+  "ia-remover-fundo": {
+    "rotulo": "Remover o fundo (IA) — sai PNG transparente",
+    "modo": "aprimorar",
+    "categoria": "ia",
+    "exts": [
+      ".jpg",
+      ".jpeg",
+      ".png",
+      ".webp",
+      ".bmp",
+      ".tif",
+      ".tiff",
+      ".avif",
+      ".jfif"
+    ],
+    "saida_ext": ".png",
+    "handler": "remover_fundo"
+  },
   "ia-aumentar-video": {
     "rotulo": "Aumentar vídeo 2x (IA — bem demorado)",
     "modo": "aprimorar",

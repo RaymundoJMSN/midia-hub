@@ -31,9 +31,11 @@ FERRAMENTAS = {
     "pandoc": str(RAIZ_BIN / "pandoc/pandoc.exe"),
     "soffice": str(RAIZ_BIN / "libreoffice/program/soffice.exe"),
     "ebook": str(RAIZ_BIN / "calibre/PFiles64/Calibre2/ebook-convert.exe"),
+    "birefnet": str(RAIZ_BIN / "birefnet/BiRefNet-general-epoch_244.onnx"),
 }
 NOMES_AMIGAVEIS = {"magick": "ImageMagick", "soffice": "LibreOffice",
-                   "pandoc": "Pandoc", "ebook": "Calibre", "gs": "Ghostscript"}
+                   "pandoc": "Pandoc", "ebook": "Calibre", "gs": "Ghostscript",
+                   "birefnet": "modelo BiRefNet (remover fundo)"}
 MODELOS = str(RAIZ_BIN / "realesrgan/models")
 TMP = RAIZ_BIN.parent / "tmp"  # temporários no X: — o C: vive lotado
 SPOOL_DIR = Path(tempfile.gettempdir()) / "midia-hub-jobs"
@@ -139,6 +141,40 @@ def h_restaurar(caminho, destino, preset, ajustes):
             return "downscale falhou"
     finally:
         tmp.unlink(missing_ok=True)
+    return None
+
+
+def h_remover_fundo(caminho, destino, preset, ajustes):
+    """Recorta o fundo com BiRefNet (o mesmo modelo 'birefnet-general' do rembg).
+
+    Pré/pós-processamento copiado do rembg: 1024², normalização ImageNet, sigmoid,
+    min-max, máscara redimensionada vira o alfa. Sem rembg: ele puxa pooch/pymatting/
+    scipy e não roda no Python 3.14 — numpy/Pillow/onnxruntime já estão aqui.
+    """
+    try:
+        import numpy as np
+        import onnxruntime as ort
+        from PIL import Image
+    except ImportError as e:
+        return f"falta o pacote {e.name} — pip install --user {e.name}"
+    img = Image.open(caminho)
+    img.load()
+    rgb = img.convert("RGB")
+    x = np.asarray(rgb.resize((1024, 1024), Image.LANCZOS), dtype=np.float32) / 255
+    x = (x - (0.485, 0.456, 0.406)) / (0.229, 0.224, 0.225)
+    x = x.transpose(2, 0, 1)[None].astype(np.float32)
+    # ponytail: sessão nova por imagem (~2 s de carga); cachear se virar lote grande
+    sess = ort.InferenceSession(FERRAMENTAS["birefnet"], providers=ort.get_available_providers())
+    pred = sess.run(None, {sess.get_inputs()[0].name: x})[0][0, 0]
+    pred = 1 / (1 + np.exp(-pred))
+    pred = (pred - pred.min()) / max(pred.max() - pred.min(), 1e-6)
+    mascara = Image.fromarray((pred * 255).astype("uint8"), "L").resize(rgb.size, Image.LANCZOS)
+    saida = img.convert("RGBA")
+    if "A" in img.getbands():  # respeita transparência que já existia
+        from PIL import ImageChops
+        mascara = ImageChops.multiply(mascara, saida.getchannel("A"))
+    saida.putalpha(mascara)
+    saida.save(destino)
     return None
 
 
@@ -446,6 +482,7 @@ HANDLERS = {
     "extrair": h_extrair,
     "reempacotar": h_reempacotar,
     "estabilizar": h_estabilizar,
+    "remover_fundo": h_remover_fundo,
 }
 
 # ferramenta que cada handler exige (o cmd declara sozinho pelos {placeholders})
@@ -453,6 +490,7 @@ FERRAMENTA_DO_HANDLER = {
     "conv_imagem": "magick", "libreoffice": "soffice", "pdf_imagens": "gs",
     "extrair": "7z", "reempacotar": "7z", "compactar": "7z",
     "restaurar": "realesrgan", "video_upscale": "realesrgan",
+    "remover_fundo": "birefnet",
 }
 
 

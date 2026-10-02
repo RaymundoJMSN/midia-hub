@@ -81,6 +81,16 @@ if (-not (Test-Path (Join-Path $binRaiz 'realesrgan\realesrgan-ncnn-vulkan.exe')
     Expand-Archive $tmp (Join-Path $binRaiz 'realesrgan') -Force
     Remove-Item $tmp -ErrorAction SilentlyContinue
 }
+if (-not (Test-Path (Join-Path $binRaiz 'birefnet\BiRefNet-general-epoch_244.onnx'))) {
+    Write-Host 'baixando BiRefNet (remover fundo) — 928 MB...'
+    New-Item -ItemType Directory -Force (Join-Path $binRaiz 'birefnet') | Out-Null
+    curl.exe -L -o (Join-Path $binRaiz 'birefnet\BiRefNet-general-epoch_244.onnx') 'https://github.com/danielgatis/rembg/releases/download/v0.0.0/BiRefNet-general-epoch_244.onnx'
+}
+python -c 'import onnxruntime, numpy, PIL' 2>$null
+if ($LASTEXITCODE -ne 0) {
+    Write-Host 'instalando onnxruntime/numpy/pillow (remover fundo)...'
+    pip install --user onnxruntime numpy pillow | Out-Null
+}
 
 # ---------- menu de contexto ----------
 $presets = Get-Content (Join-Path $aqui 'presets.json') -Raw -Encoding UTF8 | ConvertFrom-Json
