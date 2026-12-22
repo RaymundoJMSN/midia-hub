@@ -553,7 +553,7 @@
     ]
   },
   "video-rapido-gpu": {
-    "rotulo": "Comprimir rápido (placa de vídeo — 2 a 5x mais rápido, arquivo às vezes maior)",
+    "rotulo": "Comprimir pela placa de vídeo (só compensa em vídeo 4K pesado; arquivo maior)",
     "modo": "comprimir",
     "categoria": "video",
     "exts": [
@@ -610,7 +610,7 @@
     ]
   },
   "video-guardar": {
-    "rotulo": "Guardar ocupando o mínimo (o menor de todos — MUITO lento)",
+    "rotulo": "Guardar ocupando o mínimo (o menor de todos — lento)",
     "modo": "comprimir",
     "categoria": "video",
     "exts": [
@@ -653,7 +653,7 @@
       "-crf",
       "32",
       "-preset",
-      "6",
+      "8",
       "-c:a",
       "libopus",
       "-b:a",

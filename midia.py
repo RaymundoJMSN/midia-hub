@@ -15,8 +15,10 @@ import shutil
 import subprocess
 import sys
 import tempfile
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 AQUI = Path(__file__).resolve().parent
@@ -69,13 +71,24 @@ def saida_para(caminho, preset_nome, preset, ext_real=None):
     stem = caminho.name if caminho.is_dir() else caminho.stem
     destino = caminho.parent / f"{stem}_{preset_nome}{ext}"
     n = 2
-    while destino.exists():
-        destino = caminho.parent / f"{stem}_{preset_nome} ({n}){ext}"
-        n += 1
+    with _TRAVA_SAIDA:  # em paralelo, foto.jpg e foto.png disputariam o mesmo nome
+        while destino.exists() or destino in _RESERVADOS:
+            destino = caminho.parent / f"{stem}_{preset_nome} ({n}){ext}"
+            n += 1
+        _RESERVADOS.add(destino)
     return destino
 
 
-PROC_ATUAL = None  # processo em execução, p/ cancelar pela GUI
+_TRAVA_SAIDA = threading.Lock()
+_RESERVADOS = set()
+PROCS = {}  # thread -> processo em execução, p/ cancelar pela GUI
+# imagem usa 1 núcleo por arquivo: várias de uma vez (medido: 8 já pega quase todo o ganho)
+PARALELAS = min(8, os.cpu_count() or 2)
+
+
+def leve(preset):
+    """Preset que pode rodar em paralelo: imagem comum (nada de vídeo, GPU, LibreOffice)."""
+    return preset["categoria"] == "imagem"
 
 
 def rodar(cmd, progresso=None, dur=0, **kw):
@@ -83,13 +96,13 @@ def rodar(cmd, progresso=None, dur=0, **kw):
 
     progresso: callback(0..1) — só funciona em comandos ffmpeg com dur conhecida.
     """
-    global PROC_ATUAL
+    eu = threading.get_ident()
     expandido = [c.format(**FERRAMENTAS, modelos=MODELOS, **kw) for c in cmd]
     if progresso and dur and expandido[0] == FERRAMENTAS["ffmpeg"]:
         expandido[1:1] = ["-progress", "pipe:1", "-nostats"]
         p = subprocess.Popen(expandido, stdout=subprocess.PIPE, creationflags=FLAGS_SUB,
                              text=True, encoding="utf-8", errors="replace")
-        PROC_ATUAL = p
+        PROCS[eu] = p
         for linha in p.stdout:
             if linha.startswith("out_time_ms="):  # na verdade é microssegundo
                 try:
@@ -99,16 +112,17 @@ def rodar(cmd, progresso=None, dur=0, **kw):
         cod = p.wait()
     else:
         p = subprocess.Popen(expandido, creationflags=FLAGS_SUB)
-        PROC_ATUAL = p
+        PROCS[eu] = p
         cod = p.wait()
-    PROC_ATUAL = None
+    PROCS.pop(eu, None)
     return cod
 
 
-def cancelar_atual():
-    p = PROC_ATUAL
-    if p and p.poll() is None:
-        p.kill()
+def cancelar_atual(thread=None):
+    """Mata o processo da thread dada (ou todos)."""
+    for p in ([PROCS.get(thread)] if thread else list(PROCS.values())):
+        if p and p.poll() is None:
+            p.kill()
 
 
 def duracao_de(caminho):
@@ -234,18 +248,20 @@ def ext_efetiva(caminho, presets=None):
     return nome  # ex.: .cr2 tem assinatura de TIFF, .apk de zip — o nome sabe mais
 
 
-def _animacao_para_video(caminho, tmp):
+def _animacao_para_video(caminho, tmp, alfa=False):
     """Imagem animada -> vídeo sem perda (ffv1) que qualquer preset de vídeo lê.
 
     Resolve duas coisas: o ffmpeg não decodifica WebP animado (aí os quadros vêm
-    do Pillow) e largura/altura ímpar, que o H.264 recusa. Transparência vira preto.
+    do Pillow) e largura/altura ímpar, que o H.264 recusa. Transparência vira preto,
+    salvo alfa=True (destino que guarda transparência: GIF, WEBM, quadros em PNG).
     """
-    par = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+    par = "pad=ceil(iw/2)*2:ceil(ih/2)*2" + (":color=black@0" if alfa else "")
     saida = ["-c:v", "ffv1", "-y", str(tmp)]
     base = [FERRAMENTAS["ffmpeg"], "-hide_banner", "-loglevel", "error"]
     if identificar(caminho)[0] != ".webp":
         r = subprocess.run(base + ["-i", str(caminho), "-vf",
-                                   f"format=rgba,premultiply=inplace=1,{par},format=bgr0",
+                                   "format=rgba," + (f"{par},format=bgra" if alfa else
+                                                    f"premultiply=inplace=1,{par},format=bgr0"),
                                    "-fps_mode", "passthrough"] + saida,
                            capture_output=True, creationflags=FLAGS_SUB)
         return None if r.returncode == 0 else "não consegui ler a animação"
@@ -262,7 +278,8 @@ def _animacao_para_video(caminho, tmp):
         duracoes.append(d if d > 10 else 100)  # 0 = "o mais rápido": navegador usa 100 ms
     # taxa fixa: cada quadro é repetido o bastante para durar o que durava
     fps = min(60, 1000 / min(duracoes))
-    p = subprocess.Popen(base + ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s",
+    alfa = alfa and im.mode == "RGBA"
+    p = subprocess.Popen(base + ["-f", "rawvideo", "-pix_fmt", "rgba" if alfa else "rgb24", "-s",
                                  f"{im.width}x{im.height}", "-r", f"{fps:.3f}", "-i", "-",
                                  "-vf", par] + saida,
                          stdin=subprocess.PIPE, creationflags=FLAGS_SUB)
@@ -271,7 +288,8 @@ def _animacao_para_video(caminho, tmp):
     try:
         for i, d in enumerate(duracoes):
             im.seek(i)
-            quadro = Image.alpha_composite(fundo, im.convert("RGBA")).convert("RGB").tobytes()
+            quadro = (im.convert("RGBA") if alfa else Image.alpha_composite(
+                fundo, im.convert("RGBA")).convert("RGB")).tobytes()
             tempo += d
             vezes = max(1, round(tempo * fps / 1000) - escritos)
             escritos += vezes
@@ -371,7 +389,7 @@ def h_video_alvo(caminho, destino, preset, ajustes):
     with tempfile.TemporaryDirectory() as td:
         plog = os.path.join(td, "2pass")
         base = ["{ffmpeg}", "-hide_banner", "-loglevel", "warning", "-stats", "-i", "{in}",
-                "-c:v", "libx264", "-b:v", str(video_bps), "-preset", "slow",
+                "-c:v", "libx264", "-b:v", str(video_bps), "-preset", "medium",
                 "-pix_fmt", "yuv420p", "-passlogfile", plog]
         if rodar(base + ["-pass", "1", "-an", "-f", "null", "-y", "NUL"],
                  **{"in": str(caminho)}) != 0:
@@ -543,6 +561,8 @@ def h_conv_video(caminho, destino, preset, ajustes):
     cod = list(CODECS_CONTAINER.get(ext, CODECS_CONTAINER[".mp4"]))
     if ajustes.get("qualidade") and "-crf" in cod:
         cod[cod.index("-crf") + 1] = str(ajustes["qualidade"])
+    if ajustes.get("alfa") and ext == ".webm":  # animação transparente continua transparente
+        cod += ["-pix_fmt", "yuva420p", "-auto-alt-ref", "0"]
     if rodar(["{ffmpeg}", "-hide_banner", "-loglevel", "warning", "-stats", "-i", "{in}"]
              + cod + ["-y", "{out}"], **alvo) != 0:
         return "conversão de vídeo falhou"
@@ -731,7 +751,10 @@ def processar(preset_nome, preset, caminho, ajustes=None, progresso=None):
         temporario = TMP / f"entrada-{uuid.uuid4().hex[:8]}{'.mkv' if ext == ANIMACAO else ext}"
         if ext == ANIMACAO:
             ajustes = {**(ajustes or {}), "reencodar": True}  # ffv1 não pode ir de cópia
-            erro = _animacao_para_video(caminho, temporario)
+            alfa = (destino.suffix.lower() in (".gif", ".webm")
+                    or preset.get("handler") == "video_frames")
+            ajustes["alfa"] = alfa
+            erro = _animacao_para_video(caminho, temporario, alfa)
             if erro:
                 temporario.unlink(missing_ok=True)
                 return None, erro, antes, 0
@@ -781,24 +804,31 @@ def _processar(preset_nome, preset, caminho, destino, antes, ajustes, progresso)
 def executar_fila(fila):
     """fila = [(preset_nome, caminho)]; devolve lista de (caminho, erro|None, antes, depois)."""
     presets = carregar_presets()
-    resultados = []
-    for i, (pnome, caminho) in enumerate(fila, 1):
-        print(f"\n[{i}/{len(fila)}] {pnome}: {Path(caminho).name}")
+
+    def um(i, pnome, caminho):
+        cab = f"\n[{i}/{len(fila)}] {pnome}: {Path(caminho).name}\n"  # sai junto do resultado
         if pnome not in presets:
-            resultados.append((caminho, f"preset '{pnome}' não existe", 0, 0))
-            print(f"  ERRO: preset '{pnome}' não existe")
-            continue
+            print(f"{cab}  ERRO: preset '{pnome}' não existe")
+            return caminho, f"preset '{pnome}' não existe", 0, 0
         t0 = time.time()
         destino, erro, antes, depois = processar(pnome, presets[pnome], caminho)
         if erro:
-            resultados.append((caminho, erro, antes, 0))
-            print(f"  ERRO: {erro}")
-        else:
-            resultados.append((caminho, None, antes, depois))
-            econ = (1 - depois / antes) * 100 if antes else 0
-            rumo = "menor" if econ >= 0 else "maior"
-            print(f"  ok em {time.time() - t0:.0f}s: {fmt_tamanho(antes)} -> "
-                  f"{fmt_tamanho(depois)} ({abs(econ):.0f}% {rumo}) -> {destino.name}")
+            print(f"{cab}  ERRO: {erro}")
+            return caminho, erro, antes, 0
+        econ = (1 - depois / antes) * 100 if antes else 0
+        rumo = "menor" if econ >= 0 else "maior"
+        print(f"{cab}  ok em {time.time() - t0:.0f}s: {fmt_tamanho(antes)} -> "
+              f"{fmt_tamanho(depois)} ({abs(econ):.0f}% {rumo}) -> {destino.name}")
+        return caminho, None, antes, depois
+
+    resultados = [None] * len(fila)
+    leves = [i for i, (pnome, _) in enumerate(fila) if pnome in presets and leve(presets[pnome])]
+    with ThreadPoolExecutor(PARALELAS) as pool:
+        for i, r in zip(leves, pool.map(lambda i: um(i + 1, *fila[i]), leves)):
+            resultados[i] = r
+    for i, (pnome, caminho) in enumerate(fila):
+        if resultados[i] is None:
+            resultados[i] = um(i + 1, pnome, caminho)
     return resultados
 
 

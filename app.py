@@ -17,6 +17,7 @@ import time
 import urllib.parse
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
 import webview
@@ -46,7 +47,7 @@ class Api:
         self.downloads = {}           # nome -> pct | "ok" | "erro: ..."
         self.atualizado = False       # git pull aplicado nesta sessão
         self._trava = threading.Lock()
-        self._cancelar = False
+        self._leves = 0               # imagens rodando em paralelo agora
         if preset:                    # menu de contexto: já entra processando
             self._iniciais = []
             self.adicionar(list(iniciais), preset)
@@ -128,35 +129,49 @@ class Api:
                 if j["id"] == id and j["status"] == "fila":
                     j["status"] = "cancelado"
                 elif j["id"] == id and j["status"] == "rodando":
-                    self._cancelar = True
-                    midia.cancelar_atual()
+                    j["cancelar"] = True
+                    midia.cancelar_atual(j.get("thread"))
 
     def limpar_prontos(self):
         with self._trava:
             self.fila = [j for j in self.fila if j["status"] in ("fila", "rodando")]
 
     def _worker(self):
+        """Um job pesado por vez; imagens vão várias juntas (cada uma usa 1 núcleo)."""
+        pool = ThreadPoolExecutor(midia.PARALELAS)
         presets_cache = None
         while True:
-            job = None
+            job = leve = None
             with self._trava:
                 for j in self.fila:
                     if j["status"] == "fila":
-                        j["status"] = "rodando"
-                        job = j
+                        presets_cache = presets_cache or midia.carregar_presets()
+                        p = presets_cache.get(j["preset"])
+                        leve = bool(p) and midia.leve(p)
+                        # pesado espera as imagens acabarem; imagem espera vaga
+                        if self._leves < (midia.PARALELAS if leve else 1):
+                            j["status"] = "rodando"
+                            job = j
+                            self._leves += leve
                         break
+                else:
+                    if not self._leves:
+                        presets_cache = None  # fila vazia: relê o presets.json na próxima
             if not job:
-                presets_cache = None
-                time.sleep(0.3)
-                continue
-            presets_cache = presets_cache or midia.carregar_presets()
-            self._cancelar = False
-            p = presets_cache.get(job["preset"])
+                time.sleep(0.2)
+            elif leve:
+                pool.submit(self._rodar, job, p, True)
+            else:
+                self._rodar(job, p, False)
+
+    def _rodar(self, job, p, leve):
+        try:
             if not p:
                 job.update(status="erro", erro=f"preset {job['preset']} não existe")
-                continue
+                return
+            job["thread"] = threading.get_ident()
 
-            def pct(x, job=job):
+            def pct(x):
                 job["pct"] = round(x * 100)
 
             t0 = time.time()
@@ -164,12 +179,18 @@ class Api:
                 job["preset"], p, job["caminho"], ajustes=job["ajustes"], progresso=pct)
             job["antes"] = antes
             job["t"] = round(time.time() - t0)
-            if self._cancelar:
+            if job.get("cancelar"):
                 job.update(status="cancelado", erro=None)
             elif erro:
                 job.update(status="erro", erro=erro)
             else:
                 job.update(status="ok", depois=depois, saida=str(destino), pct=100)
+        except Exception as e:  # uma falha não pode travar a fila nem a contagem
+            job.update(status="erro", erro=str(e))
+        finally:
+            if leve:
+                with self._trava:
+                    self._leves -= 1
 
     # ------------------------------------------------ menu de contexto -> janela aberta
 

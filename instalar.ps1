@@ -169,7 +169,9 @@ function New-MenuMidia($raiz, $propriedades) {
 
 # menu "Mídia" por extensão, só com os presets que aceitam aquela extensão
 foreach ($ext in $todasExts) {
-    $doExt = $presets.PSObject.Properties | Where-Object { $_.Value.exts -contains $ext }
+    # imagem que pode ser animada também ganha "→ MP4" (o motor recusa se for parada)
+    $doExt = $presets.PSObject.Properties | Where-Object { $_.Value.exts -contains $ext -or
+        ($_.Name -eq 'video-para-mp4' -and $ext -in '.webp', '.png', '.avif') }
     if ($doExt) {
         New-MenuMidia "$classes\SystemFileAssociations\$ext\shell\MidiaHub" $doExt
     }
