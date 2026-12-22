@@ -60,9 +60,12 @@ def fmt_tamanho(n):
         n /= 1024
 
 
-def saida_para(caminho, preset_nome, preset):
-    """Caminho de saída único: <nome>_<preset><ext>, com (2), (3)... se existir."""
-    ext = "" if preset.get("saida_pasta") else (preset.get("saida_ext") or caminho.suffix)
+def saida_para(caminho, preset_nome, preset, ext_real=None):
+    """Caminho de saída único: <nome>_<preset><ext>, com (2), (3)... se existir.
+
+    ext_real: extensão pelo conteúdo — preset sem saida_ext sai com a certa."""
+    ext = "" if preset.get("saida_pasta") else (
+        preset.get("saida_ext") or (ext_real if ext_real and ext_real[0] == "." else caminho.suffix))
     stem = caminho.name if caminho.is_dir() else caminho.stem
     destino = caminho.parent / f"{stem}_{preset_nome}{ext}"
     n = 2
@@ -119,6 +122,165 @@ def ffprobe_json(caminho, *args):
         capture_output=True, text=True, encoding="utf-8", errors="replace",
         creationflags=FLAGS_SUB)
     return json.loads(r.stdout) if r.returncode == 0 else {}
+
+
+# ---------------------------------------------------------------- identificação
+
+# Famílias de extensão que compartilham a mesma assinatura: dentro da família a
+# extensão do arquivo vale (um .docx É um zip); fora dela vale o conteúdo.
+FAMILIAS = [
+    {".jpg", ".jpeg", ".jfif"}, {".png", ".apng"}, {".gif"}, {".webp"}, {".bmp"},
+    {".avif"}, {".heic", ".heif"}, {".pdf"}, {".7z"}, {".rar"}, {".flac"}, {".mp3"},
+    {".wav"}, {".avi", ".divx"}, {".flv"}, {".wmv", ".wma", ".asf"},
+    {".ogg", ".opus", ".oga", ".ogv"}, {".mkv", ".webm", ".mka"},
+    {".mp4", ".m4v", ".mov", ".m4a", ".m4b", ".3gp", ".f4v", ".alac"},
+    {".zip", ".docx", ".xlsx", ".pptx", ".odt", ".ods", ".odp", ".epub", ".cbz"},
+]
+ANIMACAO = "~animacao"  # pseudo-extensão nos presets que aceitam imagem animada
+_EXTS_CONHECIDAS = None
+
+
+def _gif_animado(f):
+    """True se o GIF tem mais de uma imagem (anda pelos blocos, sem decodificar)."""
+    def pular_subblocos():
+        while (n := f.read(1)) and n[0]:
+            f.seek(n[0], 1)
+    f.seek(10)
+    flags = f.read(1)[0]
+    f.seek(13 + (3 * 2 ** ((flags & 7) + 1) if flags & 0x80 else 0))
+    imagens = 0
+    while (b := f.read(1)):
+        if b == b"\x2c":
+            imagens += 1
+            if imagens > 1:
+                return True
+            flags = f.read(9)[8]
+            f.seek((3 * 2 ** ((flags & 7) + 1) if flags & 0x80 else 0) + 1, 1)
+            pular_subblocos()
+        elif b == b"\x21":
+            f.seek(1, 1)
+            pular_subblocos()
+        else:
+            break
+    return False
+
+
+def _png_animado(f):
+    """APNG = chunk acTL antes do primeiro IDAT."""
+    f.seek(8)
+    while len(cab := f.read(8)) == 8:
+        if cab[4:] == b"acTL":
+            return True
+        if cab[4:] == b"IDAT":
+            break
+        f.seek(int.from_bytes(cab[:4], "big") + 4, 1)
+    return False
+
+
+def identificar(caminho):
+    """(extensão real, animado) pelo conteúdo. Extensão "" = não reconheci."""
+    try:
+        with open(caminho, "rb") as f:
+            c = f.read(64)
+            if c[:3] == b"\xff\xd8\xff":
+                return ".jpg", False
+            if c[:8] == b"\x89PNG\r\n\x1a\n":
+                return ".png", _png_animado(f)
+            if c[:6] in (b"GIF87a", b"GIF89a"):
+                return ".gif", _gif_animado(f)
+            if c[:4] == b"RIFF":
+                if c[8:12] == b"WEBP":  # VP8X: bit 2 das flags = animação
+                    return ".webp", c[12:16] == b"VP8X" and bool(c[20] & 2)
+                return {b"AVI ": ".avi", b"WAVE": ".wav"}.get(c[8:12], ""), False
+            if c[4:8] == b"ftyp":
+                marcas = c[8:12] + c[16:int.from_bytes(c[:4], "big")]
+                if b"avis" in marcas:
+                    return ".avif", True
+                if c[8:12] in (b"avif", b"heic", b"heix", b"mif1"):
+                    return (".avif" if b"avif" in marcas else ".heic"), False
+                return {b"qt  ": ".mov", b"M4A ": ".m4a"}.get(c[8:12], ".mp4"), False
+            for assinatura, ext in ((b"%PDF", ".pdf"), (b"\x1a\x45\xdf\xa3", ".mkv"),
+                                    (b"PK\x03\x04", ".zip"), (b"7z\xbc\xaf\x27\x1c", ".7z"),
+                                    (b"Rar!\x1a\x07", ".rar"), (b"fLaC", ".flac"),
+                                    (b"OggS", ".ogg"), (b"ID3", ".mp3"), (b"FLV\x01", ".flv"),
+                                    (b"\x30\x26\xb2\x75\x8e\x66\xcf\x11", ".wmv")):
+                if c.startswith(assinatura):
+                    return ext, False
+            if c[:2] == b"BM" and c[6:10] == b"\0\0\0\0":
+                return ".bmp", False
+    except (OSError, IndexError):
+        pass
+    return "", False
+
+
+def ext_efetiva(caminho, presets=None):
+    """Extensão que vale para escolher preset: a do nome, salvo quando o conteúdo
+    é de outra família ou o nome não diz nada. Imagem animada vira ANIMACAO."""
+    global _EXTS_CONHECIDAS
+    if _EXTS_CONHECIDAS is None:
+        _EXTS_CONHECIDAS = {e for p in (presets or carregar_presets()).values()
+                            for e in p["exts"]}
+    nome = Path(caminho).suffix.lower()
+    real, animado = identificar(caminho)
+    if animado:
+        return ANIMACAO
+    if not real:
+        return nome
+    familia = next((f for f in FAMILIAS if real in f), {real})
+    if nome in familia:
+        return nome
+    if nome not in _EXTS_CONHECIDAS or any(nome in f for f in FAMILIAS):
+        return real
+    return nome  # ex.: .cr2 tem assinatura de TIFF, .apk de zip — o nome sabe mais
+
+
+def _animacao_para_video(caminho, tmp):
+    """Imagem animada -> vídeo sem perda (ffv1) que qualquer preset de vídeo lê.
+
+    Resolve duas coisas: o ffmpeg não decodifica WebP animado (aí os quadros vêm
+    do Pillow) e largura/altura ímpar, que o H.264 recusa. Transparência vira preto.
+    """
+    par = "pad=ceil(iw/2)*2:ceil(ih/2)*2"
+    saida = ["-c:v", "ffv1", "-y", str(tmp)]
+    base = [FERRAMENTAS["ffmpeg"], "-hide_banner", "-loglevel", "error"]
+    if identificar(caminho)[0] != ".webp":
+        r = subprocess.run(base + ["-i", str(caminho), "-vf",
+                                   f"format=rgba,premultiply=inplace=1,{par},format=bgr0",
+                                   "-fps_mode", "passthrough"] + saida,
+                           capture_output=True, creationflags=FLAGS_SUB)
+        return None if r.returncode == 0 else "não consegui ler a animação"
+    try:
+        from PIL import Image
+    except ImportError:
+        return "falta o pacote pillow — rode instalar.ps1"
+    im = Image.open(caminho)
+    duracoes = []
+    for i in range(im.n_frames):
+        im.seek(i)
+        im.load()  # o Pillow só preenche a duração do quadro depois de decodificar
+        d = im.info.get("duration", 0)
+        duracoes.append(d if d > 10 else 100)  # 0 = "o mais rápido": navegador usa 100 ms
+    # taxa fixa: cada quadro é repetido o bastante para durar o que durava
+    fps = min(60, 1000 / min(duracoes))
+    p = subprocess.Popen(base + ["-f", "rawvideo", "-pix_fmt", "rgb24", "-s",
+                                 f"{im.width}x{im.height}", "-r", f"{fps:.3f}", "-i", "-",
+                                 "-vf", par] + saida,
+                         stdin=subprocess.PIPE, creationflags=FLAGS_SUB)
+    fundo = Image.new("RGBA", im.size, (0, 0, 0, 255))
+    escritos, tempo = 0, 0
+    try:
+        for i, d in enumerate(duracoes):
+            im.seek(i)
+            quadro = Image.alpha_composite(fundo, im.convert("RGBA")).convert("RGB").tobytes()
+            tempo += d
+            vezes = max(1, round(tempo * fps / 1000) - escritos)
+            escritos += vezes
+            for _ in range(vezes):
+                p.stdin.write(quadro)
+        p.stdin.close()
+    except OSError:
+        pass
+    return None if p.wait() == 0 else "não consegui converter a animação"
 
 
 # ---------------------------------------------------------------- handlers
@@ -335,7 +497,9 @@ def h_filtro_audio(caminho, destino, preset, ajustes):
 
 def h_conv_imagem(caminho, destino, preset, ajustes):
     """ImageMagick (200+ formatos, inclusive psd/heic/raw); ffmpeg de reserva."""
-    cmd = ["{magick}", "{in}"]
+    # animação para formato parado: só o 1º quadro (senão o magick cospe um arquivo por quadro)
+    parado = identificar(caminho)[1] and destino.suffix.lower() not in (".gif", ".webp")
+    cmd = ["{magick}", "{in}[0]" if parado else "{in}"]
     if destino.suffix.lower() == ".ico":  # ícone bom = vários tamanhos dentro
         cmd += ["-define", "icon:auto-resize=256,128,64,48,32,16"]
     if ajustes.get("qualidade"):
@@ -369,7 +533,8 @@ def h_conv_video(caminho, destino, preset, ajustes):
     """Troca o recipiente sem reencodar quando dá; senão converte de verdade."""
     alvo = {"in": str(caminho), "out": str(destino)}
     ext = destino.suffix.lower()
-    if ext in (".mp4", ".mkv", ".mov") and not ajustes.get("qualidade"):
+    if (ext in (".mp4", ".mkv", ".mov") and not ajustes.get("qualidade")
+            and not ajustes.get("reencodar")):
         if (rodar(["{ffmpeg}", "-hide_banner", "-loglevel", "error", "-i", "{in}",
                    "-c", "copy", "-y", "{out}"], **alvo) == 0
                 and destino.exists() and destino.stat().st_size > 1024):
@@ -538,17 +703,52 @@ def processar(preset_nome, preset, caminho, ajustes=None, progresso=None):
     if not caminho.exists():
         return None, "não existe", 0, 0
     exts = preset["exts"]
+    ext = caminho.suffix.lower()
     if caminho.is_dir():
         if preset.get("handler") != "compactar":
             return None, "preset não aceita pasta", 0, 0
-    elif "*" not in exts and caminho.suffix.lower() not in exts:
-        return None, f"extensão {caminho.suffix} não é aceita por este preset", 0, 0
+    elif "*" not in exts:
+        ext = ext_efetiva(caminho)
+        if ext == ANIMACAO and ANIMACAO not in exts:
+            if preset.get("cmd", [""])[0] == "{ffmpeg}":
+                return None, "este arquivo é uma animação: escolha uma opção de vídeo", 0, 0
+            ext = identificar(caminho)[0]  # conversão de imagem: sai o 1º quadro
+        if ext not in exts:
+            if ANIMACAO in exts and ext in (".webp", ".png", ".avif", ".gif"):
+                return None, "esta imagem não é animada, não dá para tratar como vídeo", 0, 0
+            return None, f"este arquivo é {ext or 'de um tipo desconhecido'} e este preset não aceita", 0, 0
 
     antes = tamanho_de(caminho)
     falta = ferramenta_faltando(preset)
     if falta:
         return None, f"{falta} não está instalado — rode instalar.ps1", antes, 0
-    destino = saida_para(caminho, preset_nome, preset)
+    destino = saida_para(caminho, preset_nome, preset, ext)
+    temporario = None
+    if ext == ANIMACAO or (caminho.is_file() and ext != caminho.suffix.lower()):
+        # entrada de trabalho: a animação vira vídeo; extensão errada ganha a certa
+        # (ImageMagick, LibreOffice e 7-Zip decidem o formato pelo nome)
+        TMP.mkdir(parents=True, exist_ok=True)
+        temporario = TMP / f"entrada-{uuid.uuid4().hex[:8]}{'.mkv' if ext == ANIMACAO else ext}"
+        if ext == ANIMACAO:
+            ajustes = {**(ajustes or {}), "reencodar": True}  # ffv1 não pode ir de cópia
+            erro = _animacao_para_video(caminho, temporario)
+            if erro:
+                temporario.unlink(missing_ok=True)
+                return None, erro, antes, 0
+        else:
+            try:
+                os.link(caminho, temporario)  # mesmo disco: instantâneo
+            except OSError:
+                shutil.copy2(caminho, temporario)
+        caminho = temporario
+    try:
+        return _processar(preset_nome, preset, caminho, destino, antes, ajustes, progresso)
+    finally:
+        if temporario:
+            temporario.unlink(missing_ok=True)
+
+
+def _processar(preset_nome, preset, caminho, destino, antes, ajustes, progresso):
     if "handler" in preset:
         erro = HANDLERS[preset["handler"]](caminho, destino, preset, ajustes or {})
     else:
@@ -697,8 +897,63 @@ def check():
         if problemas:
             ok = False
             print(f"  PRESET {nome}: {'; '.join(problemas)}")
+    try:
+        autoteste_identificar()
+        print("  ok    reconhecimento de arquivo pelo conteúdo")
+    except AssertionError as e:
+        ok = False
+        print(f"  FALHA reconhecimento de arquivo: {e}")
     print(f"\n{len(presets)} presets. " + ("Tudo certo." if ok else "Tem problema acima."))
     return 0 if ok else 1
+
+
+def autoteste_identificar():
+    """Amostras mínimas de cada assinatura + WebP animado virando MP4 de verdade."""
+    gif = (b"GIF89a\x01\0\x01\0\x80\0\0\0\0\0\xff\xff\xff"
+           + b"\x21\xf9\x04\0\x05\0\0\0" + b"\x2c\0\0\0\0\x01\0\x01\0\0\x02\x02D\x01\0")
+    png = b"\x89PNG\r\n\x1a\n" + b"\0\0\0\x0dIHDR" + bytes(17)
+    amostras = {
+        "foto.jpg": (b"\xff\xd8\xff\xe0" + bytes(60), ".jpg"),
+        "foto.jpeg": (b"\xff\xd8\xff\xe0" + bytes(60), ".jpeg"),      # mesma família: o nome fica
+        "print.jpg": (png + b"\0\0\0\0IDAT", ".png"),                 # extensão errada
+        "apng.png": (png + b"\0\0\0\x08acTL" + bytes(12) + b"\0\0\0\0IDAT", ANIMACAO),
+        "parado.gif": (gif + b";", ".gif"),
+        "animado.gif": (gif + gif[19:] + b";", ANIMACAO),
+        "parada.webp": (b"RIFF\x20\0\0\0WEBPVP8X\x0a\0\0\0\x10" + bytes(40), ".webp"),
+        "figurinha.webp": (b"RIFF\x20\0\0\0WEBPVP8X\x0a\0\0\0\x12" + bytes(40), ANIMACAO),
+        "seq.avif": (b"\0\0\0\x1cftypavis\0\0\0\0avifavismsf1" + bytes(36), ANIMACAO),
+        "foto.avif": (b"\0\0\0\x18ftypavif\0\0\0\0avifmif1" + bytes(40), ".avif"),
+        "sem_extensao": (b"%PDF-1.7" + bytes(56), ".pdf"),
+        "video.dat": (b"\0\0\0\x18ftypisom\0\0\0\0isommp41" + bytes(40), ".mp4"),
+        "trabalho.docx": (b"PK\x03\x04" + bytes(60), ".docx"),          # docx É um zip
+        "camera.cr2": (b"II*\0" + bytes(60), ".cr2"),                    # assinatura que não conheço
+        "musica.wav": (b"ID3\x04" + bytes(60), ".mp3"),
+        "notas.txt": (b"oi", ".txt"),
+    }
+    TMP.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=str(TMP)) as td:
+        for nome, (conteudo, esperado) in amostras.items():
+            arq = Path(td) / nome
+            arq.write_bytes(conteudo)
+            achado = ext_efetiva(arq)
+            assert achado == esperado, f"{nome}: esperava {esperado}, veio {achado}"
+        try:
+            from PIL import Image
+        except ImportError:
+            return  # sem Pillow não há como gerar (nem converter) WebP animado
+        # dimensões ímpares e tempos diferentes por quadro, de propósito
+        quadros = [Image.new("RGBA", (65, 49), (i * 40, 0, 0, 255)) for i in range(6)]
+        webp = Path(td) / "animado.webp"
+        quadros[0].save(webp, save_all=True, append_images=quadros[1:],
+                        duration=[50, 50, 50, 150, 150, 150], lossless=True)
+        assert ext_efetiva(webp) == ANIMACAO, "WebP animado não foi reconhecido"
+        destino, erro, *_ = processar("video-para-mp4", carregar_presets()["video-para-mp4"], webp)
+        assert not erro, f"WebP animado -> MP4: {erro}"
+        s = ffprobe_json(destino, "-select_streams", "v:0", "-show_entries",
+                         "stream=codec_name,width,height:format=duration")
+        v, dur = s["streams"][0], float(s["format"]["duration"])
+        assert (v["codec_name"], v["width"], v["height"]) == ("h264", 66, 50), f"saída estranha: {v}"
+        assert abs(dur - 0.6) < 0.06, f"duração {dur} s, esperava 0,6 s"
 
 
 def listar():

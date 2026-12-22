@@ -100,7 +100,7 @@ if (-not (Test-Path (Join-Path $binRaiz 'ort-dml\onnxruntime'))) {
 
 # ---------- menu de contexto ----------
 $presets = Get-Content (Join-Path $aqui 'presets.json') -Raw -Encoding UTF8 | ConvertFrom-Json
-$todasExts = $presets.PSObject.Properties.Value.exts | Where-Object { $_ -ne '*' } | Sort-Object -Unique
+$todasExts = $presets.PSObject.Properties.Value.exts | Where-Object { $_ -ne '*' -and $_ -notlike '~*' } | Sort-Object -Unique
 
 # limpa instalação anterior (também é o caminho do -Desinstalar)
 foreach ($ext in $todasExts) {

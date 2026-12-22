@@ -96,6 +96,10 @@ class Api:
             p, self._pendentes = self._pendentes, []
         return p
 
+    def identificar(self, caminhos):
+        """Extensão pelo conteúdo de cada arquivo (a janela agrupa e filtra por ela)."""
+        return [midia.ext_efetiva(c) for c in caminhos]
+
     def escolher_arquivos(self):
         r = webview.windows[0].create_file_dialog(webview.OPEN_DIALOG, allow_multiple=True)
         return list(r or [])

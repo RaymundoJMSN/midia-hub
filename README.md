@@ -81,8 +81,18 @@ pra aplicar"). Sem rede ou sem novidade, não faz nada.
 - **"Sem perda" antigo era mentira**: o .bat usava WebP `-quality 90` (lossy).
   Aqui `webp-sem-perda` usa `-lossless 1` de verdade.
 - **AV1 pela GPU** (av1_amf, RX 9070 XT): `-rc qvbr` — com `hqvbr` o
-  `qvbr_quality_level` é ignorado. qvbr 30 ≈ x264 crf28 em gravação de tela, várias
-  vezes mais rápido.
+  `qvbr_quality_level` é ignorado, e nível MAIOR = mais qualidade (o contrário do crf).
+  Precisa de `-pix_fmt yuv420p`: sem ele vídeo de 10 bits falha.
+- **Placa de vídeo não é sempre o melhor** (medido em 22/12/2026, tabela na nota do
+  projeto): em gravação de tela o x264 dá arquivo menor e mais bonito e a placa só é
+  2x mais rápida; em filme/câmera a placa é 3 a 5x mais rápida e ainda sai menor. Por
+  isso o recomendado segue no x264 (`medium`: mesma qualidade medida do `slow`, 33 a
+  48% mais rápido, 4% maior) e a placa é uma opção com a troca escrita no rótulo.
+- **Arquivo é reconhecido pelo conteúdo** (`identificar`/`ext_efetiva` no `midia.py`):
+  extensão errada ou ausente é corrigida, e imagem animada (WebP, GIF, APNG, AVIF) entra
+  como vídeo — os presets que aceitam têm `~animacao` em `exts`. A animação vira antes um
+  vídeo sem perda temporário (o ffmpeg não lê WebP animado, quem lê é o Pillow; e o H.264
+  recusa largura/altura ímpar).
 - **Menu de contexto chama 1 processo por arquivo** (limitação de verbo estático):
   o `--spool` junta tudo numa janela worker via lock + pasta de jobs.
 - **`os.kill(pid, 0)` no Windows MATA o processo** — liveness é via
@@ -92,4 +102,5 @@ pra aplicar"). Sem rede ou sem novidade, não faz nada.
 
 ## Testes
 
-`python midia.py --check` valida ferramentas, presets e modelos.
+`python midia.py --check` valida ferramentas, presets e modelos, testa o reconhecimento
+de arquivo com amostras de cada tipo e converte um WebP animado em MP4 de verdade.

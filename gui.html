@@ -269,13 +269,15 @@ function fmt(n) {
 const ehImg = c => /\.(jpe?g|png|webp|bmp|tiff?|avif)$/i.test(c);
 
 /* ---------------- staging ---------------- */
-function addArquivos(caminhos) {
-  for (const c of caminhos) {
-    if (!c || staging.some(s => s.caminho === c)) continue;
-    const nome = c.split(/[\\/]/).pop();
-    const ext = (nome.includes(".") ? "." + nome.split(".").pop() : "").toLowerCase();
-    staging.push({ caminho: c, nome, ext, tipo: tipoDe(ext) });
-  }
+async function addArquivos(caminhos) {
+  caminhos = caminhos.filter(c => c && !staging.some(s => s.caminho === c));
+  // o motor olha o conteúdo: extensão errada é corrigida e imagem animada vira vídeo
+  const exts = await pywebview.api.identificar(caminhos);
+  caminhos.forEach((c, i) => {
+    if (staging.some(s => s.caminho === c)) return;
+    const nome = c.split(/[\\/]/).pop(), ext = exts[i];
+    staging.push({ caminho: c, nome, ext, tipo: ext === "~animacao" ? "video" : tipoDe(ext) });
+  });
   desenharGrupos();
 }
 
@@ -286,11 +288,12 @@ function presetsPara(exts, modo) {
 }
 
 function alvoAjuste(preset) {
-  // inv = flag onde número MENOR significa MAIS qualidade (crf/qvbr);
+  // inv = flag onde número MENOR significa MAIS qualidade (crf). No qvbr da AMD é o
+  // contrário (medido: nível 26 = 20,8 MB, nível 30 = 26,2 MB no mesmo vídeo);
   // o slider mostra sempre "direita = mais qualidade"
   const cmd = PRESETS[preset]?.cmd || [];
   for (const [flag, min, max, inv] of [["-quality",50,100,false],
-      ["-crf",16,34,true],["-qvbr_quality_level",20,40,true]]) {
+      ["-crf",16,34,true],["-qvbr_quality_level",20,40,false]]) {
     const i = cmd.indexOf(flag);
     if (i >= 0) return { flag, min, max, inv, padrao: +cmd[i+1] };
   }

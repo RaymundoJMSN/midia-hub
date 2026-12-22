@@ -388,7 +388,7 @@
     ]
   },
   "video-menor": {
-    "rotulo": "Comprimir (recomendado — bom equilíbrio)",
+    "rotulo": "Comprimir (recomendado — arquivo menor, velocidade média)",
     "modo": "comprimir",
     "categoria": "video",
     "exts": [
@@ -414,7 +414,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".mp4",
     "cmd": [
@@ -430,7 +431,7 @@
       "-crf",
       "26",
       "-preset",
-      "slow",
+      "medium",
       "-pix_fmt",
       "yuv420p",
       "-c:a",
@@ -468,7 +469,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".mp4",
     "cmd": [
@@ -484,7 +486,7 @@
       "-crf",
       "30",
       "-preset",
-      "slow",
+      "medium",
       "-pix_fmt",
       "yuv420p",
       "-c:a",
@@ -522,7 +524,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".mp4",
     "cmd": [
@@ -538,7 +541,7 @@
       "-crf",
       "21",
       "-preset",
-      "slow",
+      "medium",
       "-pix_fmt",
       "yuv420p",
       "-c:a",
@@ -550,7 +553,7 @@
     ]
   },
   "video-rapido-gpu": {
-    "rotulo": "Comprimir rápido (usa a placa de vídeo)",
+    "rotulo": "Comprimir rápido (placa de vídeo — 2 a 5x mais rápido, arquivo às vezes maior)",
     "modo": "comprimir",
     "categoria": "video",
     "exts": [
@@ -576,7 +579,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".mp4",
     "cmd": [
@@ -595,6 +599,8 @@
       "qvbr",
       "-qvbr_quality_level",
       "30",
+      "-pix_fmt",
+      "yuv420p",
       "-c:a",
       "aac",
       "-b:a",
@@ -604,7 +610,7 @@
     ]
   },
   "video-guardar": {
-    "rotulo": "Guardar ocupando o mínimo (MUITO lento)",
+    "rotulo": "Guardar ocupando o mínimo (o menor de todos — MUITO lento)",
     "modo": "comprimir",
     "categoria": "video",
     "exts": [
@@ -630,7 +636,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".mkv",
     "cmd": [
@@ -682,7 +689,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".mp4",
     "handler": "video_alvo",
@@ -715,7 +723,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".mp4",
     "handler": "video_alvo",
@@ -1288,7 +1297,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".mp4",
     "handler": "conv_video"
@@ -1319,7 +1329,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".mkv",
     "handler": "conv_video"
@@ -1350,7 +1361,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".webm",
     "handler": "conv_video"
@@ -1381,7 +1393,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".mov",
     "handler": "conv_video"
@@ -1412,7 +1425,8 @@
       ".rmvb",
       ".f4v",
       ".mxf",
-      ".gif"
+      ".gif",
+      "~animacao"
     ],
     "saida_ext": ".avi",
     "handler": "conv_video"
@@ -1443,7 +1457,8 @@
       ".rm",
       ".rmvb",
       ".f4v",
-      ".mxf"
+      ".mxf",
+      "~animacao"
     ],
     "saida_ext": ".gif",
     "cmd": [
@@ -1530,7 +1545,8 @@
       ".rm",
       ".rmvb",
       ".f4v",
-      ".mxf"
+      ".mxf",
+      "~animacao"
     ],
     "handler": "video_frames",
     "saida_pasta": true
@@ -2949,7 +2965,8 @@
       ".rm",
       ".rmvb",
       ".f4v",
-      ".mxf"
+      ".mxf",
+      "~animacao"
     ],
     "saida_ext": ".mp4",
     "handler": "video_upscale"
@@ -3329,7 +3346,8 @@
       ".rm",
       ".rmvb",
       ".f4v",
-      ".mxf"
+      ".mxf",
+      "~animacao"
     ],
     "saida_ext": ".mp4",
     "cmd": [
